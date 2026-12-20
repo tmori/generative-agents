@@ -208,7 +208,27 @@ function visibleTerms() {
 
 // ------------------------------------------------------------ map
 function textWidth(text) { let w = 0; for (const ch of text) w += ch.codePointAt(0) > 0x2e80 ? 14 : 7.6; return w; }
-function labelHalf(d) { return textWidth(shortLabel(d.ghost ? d.label + "（存在しない）" : displayName(d.term))) / 2; }
+const LINE_CHARS = 12;
+function labelLines(text) {
+  // Wrap a label into at most two lines of LINE_CHARS characters (Japanese has no spaces).
+  const chars = [...text];
+  if (chars.length <= LINE_CHARS) return [text];
+  const first = chars.slice(0, LINE_CHARS).join(""), rest = chars.slice(LINE_CHARS);
+  return [first, rest.length <= LINE_CHARS ? rest.join("") : rest.slice(0, LINE_CHARS - 1).join("") + "…"];
+}
+function nodeText(d) { return d.ghost ? d.label + "（存在しない）" : displayName(d.term); }
+function labelHalf(d) { return Math.max(...labelLines(nodeText(d)).map(textWidth)) / 2; }
+function labelHeight(d) { return 17 * labelLines(nodeText(d)).length; }
+function appendLabel(g, text, y, size) {
+  const label = svg("text", { y });
+  if (size) label.style.fontSize = size + "px";
+  const step = size ? size * 1.2 : 17;
+  labelLines(text).forEach((line, i) => {
+    const span = svg("tspan", { x: 0, dy: i ? step : 0 }); span.textContent = line; label.append(span);
+  });
+  g.append(label);
+  return label;
+}
 function layout(nodes, edges) {
   // Deterministic force layout (fixed start, fixed iterations), then a pass that
   // removes overlaps of circles and labels so every theme stays readable.
@@ -242,6 +262,28 @@ function layout(nodes, edges) {
       d.x += disp[i][0] / m * Math.min(m, t); d.y += disp[i][1] / m * Math.min(m, t);
     });
   }
+  // Spread the force layout so the label boxes fit, wider than tall like the map.
+  const boxW = d => 2 * Math.max(d.r, labelHalf(d)) + 16, boxH = d => 2 * d.r + labelHeight(d) + 18;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, need = 0;
+  for (const d of nodes) {
+    x0 = Math.min(x0, d.x); x1 = Math.max(x1, d.x); y0 = Math.min(y0, d.y); y1 = Math.max(y1, d.y);
+    need += boxW(d) * boxH(d) * 1.3;
+  }
+  const bw = Math.max(x1 - x0, 1), bh = Math.max(y1 - y0, 1), aspect = 1.6;
+  const tw = Math.sqrt(need * aspect), th = tw / aspect;
+  const sx = Math.max(1, tw / bw), sy = Math.max(1, th / bh);
+  for (const d of nodes) { d.x = cx + (d.x - (x0 + x1) / 2) * sx; d.y = cy + (d.y - (y0 + y1) / 2) * sy; }
+  // Themes with no connection would drift far away and shrink the whole map:
+  // line them up under the connected ones instead.
+  const linked = new Set(edges.flatMap(e => [e.from, e.to]));
+  const loose = nodes.filter(d => !linked.has(d.id)), tied = nodes.filter(d => linked.has(d.id));
+  if (loose.length && tied.length) {
+    const bottom = Math.max(...tied.map(d => d.y + d.r + labelHeight(d)));
+    const left = Math.min(...tied.map(d => d.x)), right = Math.max(...tied.map(d => d.x));
+    const step = Math.max(...loose.map(boxW));
+    let x = (left + right) / 2 - step * (loose.length - 1) / 2;
+    for (const d of loose) { d.x = x; d.y = bottom + 70; x += step; }
+  }
   // Overlap removal: a node occupies its circle plus the label under it.
   for (let pass = 0; pass < 300; pass++) {
     let moved = false;
@@ -249,11 +291,11 @@ function layout(nodes, edges) {
       const a = nodes[i], b = nodes[j];
       const dx = b.x - a.x, dy = b.y - a.y;
       const needX = Math.max(a.r, labelHalf(a)) + Math.max(b.r, labelHalf(b)) + 16;
-      const needY = a.r + b.r + 40;                    // room for the label line
+      const needY = (a.r + b.r) + (labelHeight(a) + labelHeight(b)) / 2 + 22;   // room for the label lines
       const ox = needX - Math.abs(dx), oy = needY - Math.abs(dy);
       if (ox <= 0 || oy <= 0) continue;
       moved = true;
-      if (ox * 0.6 < oy) {                             // cheaper to separate sideways
+      if (ox / needX < oy / needY) {                   // the axis that needs the smaller share
         const s = (dx >= 0 ? 1 : -1) * ox / 2; a.x -= s; b.x += s;
       } else {
         const s = (dy >= 0 ? 1 : -1) * oy / 2; a.y -= s; b.y += s;
@@ -281,7 +323,7 @@ function fitView(nodes) {
   for (const d of nodes) {
     const r = nodeRadius(d), half = Math.max(r, labelHalf(d));
     x0 = Math.min(x0, d.x - half); x1 = Math.max(x1, d.x + half);
-    y0 = Math.min(y0, d.y - r); y1 = Math.max(y1, d.y + r + 26);
+    y0 = Math.min(y0, d.y - r); y1 = Math.max(y1, d.y + r + labelHeight(d) + 12);
   }
   const pad = 30;
   let w = Math.max(x1 - x0 + 2 * pad, 400), h = Math.max(y1 - y0 + 2 * pad, 280);
@@ -337,7 +379,7 @@ function renderMap() {
     if (d.ghost) {
       g.classList.add("ghost");
       g.append(svg("circle", { r: 10, class: "body" }));
-      const label = svg("text", { y: 28 }); label.textContent = shortLabel(d.label + "（存在しない）"); g.append(label);
+      appendLabel(g, d.label + "（存在しない）", 28);
       const gt = svg("title"); gt.textContent = d.label + "（このテーマは存在しない）"; g.append(gt);
     } else {
       const t = d.term, color = kindOf(t.kind)[1];
@@ -348,7 +390,7 @@ function renderMap() {
       g.append(svg("circle", { r: r + 5, class: "ring" }));
       g.append(svg("circle", { r, class: "body", fill: color, "fill-opacity": opacity, stroke: color }));
       const count = svg("text", { class: "count" }); count.textContent = t.known.length; g.append(count);
-      const label = svg("text", { y: r + 18 }); label.textContent = shortLabel(displayName(t)); g.append(label);
+      appendLabel(g, displayName(t), r + 18);
       const title = svg("title");
       title.textContent = `${displayName(t)}\n${t.name}（${kindOf(t.kind)[0]}）わかったこと ${t.known.length}・最大 Point ${maxPoint(t)}`;
       g.append(title);
@@ -694,8 +736,12 @@ function panelCrest(p) {
   const size = 380, c = size / 2;
   const box = svg("svg", { viewBox: `0 0 ${size} ${size}`, width: "100%", role: "img", "aria-label": "個性の紋章" });
   const sources = [...new Set(petals.flatMap(x => x.sources))].sort();
-  sources.forEach((sid, i) => {                       // one ring per kind of material
-    const ring = svg("circle", { cx: c, cy: c, r: 172 - i * 5, fill: "none", stroke: "#3a4652", "stroke-width": 2 });
+  // One ring per kind of material, inside a fixed band so many materials never
+  // push a ring to a negative radius.
+  const ringStep = Math.min(5, 40 / Math.max(sources.length, 1));
+  sources.forEach((sid, i) => {
+    const ring = svg("circle", { cx: c, cy: c, r: 172 - i * ringStep, fill: "none", stroke: "#3a4652",
+                                 "stroke-width": Math.min(2, ringStep * 0.6) });
     ring.append(svg("title")); ring.lastChild.textContent = `材料: ${sid}`;
     box.append(ring);
   });
@@ -778,6 +824,17 @@ function renderSpace() {
     if (state.selected && (d.id === state.selected || o.id === state.selected)) line.classList.add("hi");
     gEdges.append(line);
   }
+  // Labels: nearest themes first; a label that would cover one already placed is
+  // left out (it shows on hover and when selected), so the text stays readable.
+  const placed = [], showLabel = new Set();
+  for (const d of [...nodes].sort((a, b) => a.z - b.z)) {
+    const r = nodeRadius({ term: d.term }) * 0.7 * d.f, size = 13;
+    const lines = labelLines(displayName(d.term));
+    const w = Math.max(...lines.map(l => textWidth(l) * size / 14)), h = lines.length * size * 1.2;
+    const box = { x0: d.x - w / 2 - 4, x1: d.x + w / 2 + 4, y0: d.y + r + 2, y1: d.y + r + 6 + h };
+    const hit = placed.some(b => box.x0 < b.x1 && b.x0 < box.x1 && box.y0 < b.y1 && b.y0 < box.y1);
+    if (!hit || state.selected === d.id) { placed.push(box); showLabel.add(d.id); }
+  }
   for (const d of [...nodes].sort((a, b) => b.z - a.z)) {     // far ones first
     const t = d.term, color = kindOf(t.kind)[1];
     const r = nodeRadius({ term: t }) * 0.7 * d.f;
@@ -786,8 +843,8 @@ function renderSpace() {
     g.style.opacity = Math.max(0.35, Math.min(1, 1.15 - (d.z + 300) / 900));
     g.append(svg("circle", { r: r + 5, class: "ring" }));
     g.append(svg("circle", { r, class: "body", fill: color, "fill-opacity": 0.18 + 0.72 * maxPoint(t) / 100, stroke: color }));
-    const label = svg("text", { y: r + 16 }); label.textContent = shortLabel(displayName(t)); g.append(label);
-    const title = svg("title"); title.textContent = `${t.name}（${kindOf(t.kind)[0]}）`; g.append(title);
+    if (showLabel.has(d.id)) appendLabel(g, displayName(t), r + 15, 13);
+    const title = svg("title"); title.textContent = `${displayName(t)}\n${t.name}（${kindOf(t.kind)[0]}）`; g.append(title);
     g.onclick = () => { state.selected = t.name; state.tab = "term"; render(); };
     gNodes.append(g);
   }
