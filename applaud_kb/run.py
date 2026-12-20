@@ -121,13 +121,17 @@ def require_subscription_plan(directory, env, runner=subprocess.run):
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, TypeError) as e:
         raise PlanError(f"could not read the Claude Code login status: {e}") from e
     plan = status.get("subscriptionType") if isinstance(status, dict) else None
+    # "apiKeySource" (e.g. "/login managed key") means the CLI holds an API key
+    # created by a Console login: requests are billed per token.
+    key_source = status.get("apiKeySource") if isinstance(status, dict) else None
     if not (isinstance(status, dict) and status.get("loggedIn") is True
             and status.get("authMethod") == "claude.ai"
-            and status.get("apiProvider", "firstParty") == "firstParty" and plan):
+            and status.get("apiProvider", "firstParty") == "firstParty" and plan and not key_source):
         raise PlanError(
             "Claude Code does not report a subscription plan for this login "
             f"(authMethod={status.get('authMethod') if isinstance(status, dict) else None}, "
-            f"subscriptionType={plan}); requests could be billed to API credits, so nothing was sent. "
+            f"subscriptionType={plan}, apiKeySource={key_source}); "
+            "requests could be billed to API credits, so nothing was sent. "
             "Log in with the subscription account (claude auth login) and check `claude auth status`."
         )
     return plan

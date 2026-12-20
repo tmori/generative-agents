@@ -354,9 +354,11 @@ class FakeBackend:
         return {"PATH": "/usr/bin"}
 
 
-def plan_status(plan="max", method="claude.ai"):
+def plan_status(plan="max", method="claude.ai", key_source=None):
     def runner(command, **kwargs):
         body = {"loggedIn": True, "authMethod": method, "apiProvider": "firstParty", "subscriptionType": plan}
+        if key_source:
+            body["apiKeySource"] = key_source
         return subprocess.CompletedProcess(command, 0, json.dumps(body), "")
     return runner
 
@@ -458,6 +460,13 @@ class RunTests(unittest.TestCase):
         self.assertEqual(calls, [])
         runs = list((self.home / "applaud_data" / "runs").iterdir())
         self.assertEqual(json.loads((runs[0] / "run.json").read_text())["status"], "refused")
+
+    def test_console_api_key_login_means_no_request(self):
+        runner, calls = self.agent()
+        with self.assertRaises(run_mod.PlanError):
+            run_mod.run(self.home, "praise", runner=runner, backend=FakeBackend(), log=lambda *_: None,
+                        plan_runner=plan_status(plan="max", key_source="/login managed key"))
+        self.assertEqual(calls, [])
 
     def test_inherited_host_variables_are_removed(self):
         env = run_mod.clean_environment({"PATH": "/bin", "HOME": "/h", "CLAUDE_CODE_SIMPLE": "1",
