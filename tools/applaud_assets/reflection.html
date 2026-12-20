@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Applaud — Reflection Graph</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg:#101419; --panel:#151b22; --raised:#1a222b; --line:#2b3540;
+  --text:#edf1f3; --muted:#9baab6; --faint:#778995;
+  --reflection:#c0a0fb; --fact:#6ddac5; --source:#f0bb76;
+  --sans: "Hiragino Sans", "Yu Gothic UI", Meiryo, system-ui, sans-serif;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.65 var(--sans); }
+button,input { font:inherit; }
+button { cursor:pointer; }
+button:focus-visible,a:focus-visible,input:focus-visible,svg [tabindex]:focus-visible { outline:2px solid var(--fact); outline-offset:4px; }
+button:disabled { opacity:.45; cursor:default; }
+a { color:var(--fact); text-underline-offset:4px; }
+.app-header { height:60px; border-bottom:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:16px; padding:0 26px; background:#12171e; }
+.brand { display:flex; align-items:center; gap:11px; white-space:nowrap; }
+.brand-symbol { width:32px;height:32px; border:1px solid #4e425d;border-radius:9px; background:#221c2d; display:grid;place-items:center; }
+.brand-name { font-size:17px; font-weight:750; letter-spacing:.09em; }
+.brand-sub { font-size:12px;color:var(--muted); padding-left:14px; border-left:1px solid var(--line); }
+.header-actions { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
+.button { border:1px solid var(--line); color:var(--text); border-radius:7px; background:var(--raised); padding:7px 12px; display:inline-flex; align-items:center; justify-content:center; gap:7px; font-size:12px; font-weight:600; text-decoration:none; white-space:nowrap; }
+.button:hover { background:#26323d; border-color:#4a5968; }
+.button.primary { background:#2b3e3d; color:#b9f3e7; border-color:#3d6b63; }
+.button.small { padding:5px 9px; }
+.button[aria-pressed="true"] { background:#382d49;border-color:#8268b1;color:#e6d5ff; }
+main { max-width:1700px; margin:auto; padding:19px 26px 12px; }
+.page-intro { display:flex; align-items:flex-end; justify-content:space-between; gap:24px; margin-bottom:15px; }
+.intro-text { min-width:0; }
+.kicker { display:flex; align-items:center; gap:8px; font-family:var(--mono); letter-spacing:.055em; font-size:11px; color:var(--fact); margin-bottom:5px; }
+.kicker::before { content:""; display:block; width:7px;height:7px;border-radius:50%;background:var(--fact); }
+h1 { font-size:clamp(24px,2.8vw,34px); line-height:1.3; letter-spacing:-.045em; font-weight:680; margin:0 0 7px; }
+.subtitle { color:var(--muted); font-size:13px; margin:0; }
+.project-meta { color:var(--muted); font-family:var(--mono); font-size:11px; text-align:right; white-space:nowrap; }
+.project-meta strong { display:block; color:var(--text); font-family:var(--sans); font-size:14px; font-weight:600; margin-bottom:3px; }
+.workspace { display:grid; grid-template-columns:minmax(0,1fr) minmax(345px,390px); gap:14px; align-items:stretch; height:clamp(510px,calc(100svh - 195px),860px); }
+.map-panel,.inspector { background:var(--panel); border:1px solid var(--line); border-radius:12px; min-width:0; overflow:hidden; }
+.map-panel { display:flex; flex-direction:column; }
+.map-top { display:flex; justify-content:space-between; align-items:center; padding:14px 15px 12px; border-bottom:1px solid var(--line); gap:10px; flex-wrap:wrap; }
+.map-heading { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.map-heading h2 { font-size:14px; margin:0; line-height:1.4; font-weight:650; }
+.legend { display:flex; gap:13px; flex-wrap:wrap; align-items:center; font-size:11px; color:var(--muted); }
+.legend .dot { display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px; }
+.dot.reflection { background:var(--reflection); }.dot.fact { background:var(--fact); }.dot.source { background:var(--source); }
+.legend .line-sample { display:inline-block;width:15px;border-top:1px dashed var(--reflection);margin:0 6px 3px 0; }
+.controls { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.map-search { width:120px; min-width:0; background:#10161c; border:1px solid var(--line); border-radius:7px; padding:5px 8px; color:var(--text); font-size:12px; }
+.graph-frame { flex:1; position:relative; min-height:0; overflow:hidden; background-color:#11171e; background-image:radial-gradient(#2b3540 0.65px,transparent .65px); background-size:19px 19px; }
+#graph { width:100%; height:100%; min-height:0; display:block; touch-action:none; user-select:none; }
+.graph-bottom { padding:10px 15px; display:flex; align-items:center; justify-content:space-between; border-top:1px solid var(--line); min-height:55px; gap:10px; flex-wrap:wrap; }
+.graph-actions { display:flex; gap:6px; align-items:center; }
+.zoom-btn { width:30px;height:30px;display:grid;place-items:center;padding:0;font-family:var(--mono);font-size:19px;line-height:1; }
+.zoom-label { font-family:var(--mono); font-size:11px; color:var(--muted); min-width:44px; text-align:center; }
+.stats { display:flex; gap:16px; align-items:center; color:var(--muted); font-size:11px; flex-wrap:wrap; }
+.stats strong { font-family:var(--mono); font-weight:650; color:var(--text); margin-left:4px; }
+.inspector { display:flex; flex-direction:column; }
+.inspector-top { display:flex; align-items:center; justify-content:space-between; padding:16px 19px; border-bottom:1px solid var(--line); font-size:12px;font-weight:600;color:var(--muted); }
+.inspector-top span:last-child { font:11px var(--mono); color:var(--faint); }
+.inspector-body { flex:1; padding:20px; overflow:auto; min-height:0; scrollbar-width:thin; scrollbar-color:#3b4955 transparent; }
+.item-type { display:flex; align-items:center; gap:7px; font:12px var(--mono); color:var(--muted); margin-bottom:8px; }
+.item-type .dot { width:8px;height:8px;border-radius:50%; }
+.item-title { font-size:22px; line-height:1.45; letter-spacing:-.02em; margin:0 0 12px; font-weight:650; }
+.item-summary { font-size:13px; color:#c5cfd6; margin:0 0 19px; overflow-wrap:anywhere; }
+.section-title { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--text); font-size:12px; margin:21px 0 9px; font-weight:650; }
+.section-title span { color:var(--muted); font-family:var(--mono); font-weight:400; font-size:11px; }
+.evidence-card { background:#1a232b; border:1px solid #304039; border-radius:9px; margin-bottom:9px; padding:11px 12px; }
+.evidence-meta { display:flex; align-items:center; justify-content:space-between; gap:4px; margin-bottom:6px; }
+.eyebrow { font:10px var(--mono); color:var(--fact); letter-spacing:.035em; }
+.eyebrow.source { color:var(--source); }
+.evidence-card h4 { margin:1px 0 6px; font-size:13px; font-weight:650; }
+.quote { border-left:2px solid #6d9e95; padding:5px 0 6px 8px; margin:8px 0; color:#d7e5e4; font-size:12px; overflow-wrap:anywhere; }
+.reason { font-size:11px; color:var(--muted); margin:7px 0; overflow-wrap:anywhere; }
+.status { font-size:10px; border:1px solid #365d55; border-radius:4px;color:#9be6d6;background:#213932; padding:2px 5px; white-space:nowrap; }
+.status.bad { background:#392720;border-color:#884d39;color:#ffbd9f; }
+.text-button { display:flex; align-items:center; justify-content:space-between; gap:7px; text-align:left; width:100%; padding:5px 0 0; border:0; background:none; color:var(--fact); font-size:11px; overflow-wrap:anywhere; }
+.text-button:hover { text-decoration:underline; }
+.text-button .arrow { font-size:14px; }
+.relation-card { display:block; width:100%; color:var(--text); text-align:left; padding:9px 10px; border:1px solid #3e354b; border-radius:7px; margin:6px 0; background:#201d29; }
+.relation-card:hover { border-color:var(--reflection); }
+.relation-card strong { color:#d8c4f7; font-size:12px; display:block; }
+.relation-card span { font-size:11px; color:var(--muted); display:block; margin-top:3px; }
+.limitations { border-left:2px solid #a0855d; padding:8px 10px; margin:8px 0; background:#251f1b; color:#dbc7ad; font-size:12px; }
+.source-box { padding:11px 12px; border:1px solid #594733; border-radius:8px; background:#25211c; margin:10px 0; }
+.source-box a { color:var(--source); display:block; font-size:12px; margin:8px 0 0; overflow-wrap:anywhere; }
+.source-box .meta { display:block; font-size:11px; color:#c5a988; }
+.source-text { background:#10161c; border:1px solid var(--line); border-radius:8px; color:#c7d3dd; font:11px/1.95 var(--sans); padding:11px 12px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:340px; overflow:auto; margin:9px 0; }
+.source-text mark { background:#406b60; color:#fff; padding:1px 2px; border-radius:2px; }
+.source-text mark.active { background:#a3ebcf; color:#12221d; }
+.list-button { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; text-align:left; color:var(--text); padding:9px; border:1px solid var(--line); background:var(--raised); border-radius:7px; margin:6px 0; font-size:12px; }
+.list-button:hover { border-color:var(--fact); }
+.list-button span:first-child { min-width:0;overflow-wrap:anywhere; }
+.footer { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; color:var(--faint); font-size:11px; padding:13px 2px 0; }
+.footer a { color:var(--muted); }
+.notice { color:#f2b9a3; padding:8px 0 0; font-size:12px; }
+.notice:empty { display:none; }
+.map-layer .column-heading { font:600 12px var(--mono); letter-spacing:.12em; fill:#738594; }
+.map-layer .column-rule { stroke:#2d3944; stroke-width:1; }
+.edge { fill:none; stroke-width:1.35; stroke:#536477; opacity:.44; transition:opacity .18s,stroke .18s; }
+.edge.ref-fact { stroke:#8f7db2; }
+.edge.fact-source { stroke:#699f93; }
+.edge.relation { stroke:#a68cc9; stroke-dasharray:5 6; opacity:.52; }
+.edge.highlight { opacity:1; stroke-width:2.5; }
+.edge.highlight.ref-fact { stroke:var(--reflection); }
+.edge.highlight.fact-source { stroke:var(--fact); }
+.edge.highlight.relation { stroke:var(--reflection); }
+.edge.muted { opacity:.15; }
+.edge-target { stroke:transparent; stroke-width:15; fill:none; cursor:pointer; }
+.edge-hit:hover .edge,.edge-hit:focus-visible .edge { opacity:1; stroke-width:2.8; }
+.graph-node { cursor:pointer; outline:none; transition:opacity .18s; }
+.graph-node .outer-ring { fill:none; stroke:var(--node-color); opacity:0; stroke-width:1; }
+.graph-node .circle { fill:var(--node-bg); stroke:var(--node-color); stroke-width:1.5; }
+.graph-node .code { font:600 12px var(--mono); fill:var(--node-color); text-anchor:middle; dominant-baseline:middle; pointer-events:none; }
+.graph-node .node-label { fill:#d2dce2; font-size:13px; text-anchor:middle; font-weight:550; stroke:#11171e;stroke-width:3px;stroke-linejoin:round;paint-order:stroke; }
+.graph-node.selected .outer-ring { opacity:1; stroke-width:2; }
+.graph-node.selected .circle { stroke-width:2.8; }
+.graph-node:hover .outer-ring,.graph-node:focus-visible .outer-ring { opacity:.75; }
+.graph-node.dim { opacity:.33; }
+.graph-node.dim:hover,.graph-node.dim:focus-visible { opacity:1; }
+.graph-node.mismatch .circle { stroke:#f2a68a; stroke-dasharray:3 3; }
+.match-dot { fill:var(--fact);stroke:#11171e;stroke-width:2; }
+.match-dot.bad { fill:#f2a68a; }
+.search-none { fill:#a3aeb8; font-size:13px; }
+dialog { background:#171e26;color:var(--text);border:1px solid #455361;border-radius:12px; padding:0; width:min(700px,calc(100% - 30px)); max-height:86vh; }
+dialog::backdrop { background:#070a0db8; }
+.dialog-head { display:flex; justify-content:space-between; align-items:center; padding:15px 18px; border-bottom:1px solid var(--line); }
+.dialog-head h2 { margin:0; font-size:17px; }
+.dialog-content { padding:16px 18px; overflow:auto; }
+.dialog-content pre { font:11px/1.7 var(--mono); overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:#10161c; border:1px solid var(--line); padding:12px; border-radius:7px; }
+@media (max-width:1090px) { .workspace { grid-template-columns:1fr; height:auto; } .graph-frame { height:520px; flex:none; } .inspector-body { max-height:unset;min-height:0; } .project-meta { text-align:left; } .page-intro { align-items:flex-start; } }
+@media (max-width:580px) { .app-header { height:auto;min-height:68px; padding:10px 14px; align-items:flex-start;flex-direction:column;gap:8px; } .brand-sub { display:none; } .header-actions { justify-content:flex-start; } main { padding:17px 12px; } .page-intro { flex-direction:column;gap:8px; } .map-top { padding:11px; } .graph-frame { height:400px; overflow:auto; } #graph { min-width:680px; touch-action:pan-x pan-y; } .legend { gap:8px; } .inspector-body { padding:15px; } }
+@media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+<header class="app-header">
+  <div class="brand">
+    <span class="brand-symbol" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24"><path d="M5 8L12 4l7 13-7-2L5 8" fill="none" stroke="#a38ad4" stroke-width="1.4"/><circle cx="5" cy="8" r="2.8" fill="#c0a0fb"/><circle cx="12" cy="4" r="2.8" fill="#6ddac5"/><circle cx="19" cy="17" r="2.8" fill="#f0bb76"/><circle cx="12" cy="15" r="2.8" fill="#c0a0fb"/></svg></span>
+    <span class="brand-name">APPLAUD</span><span class="brand-sub">Reflection Graph</span>
+  </div>
+  <div class="header-actions">
+    <button class="button" id="legacyButton">分析ログ</button>
+    <button class="button" id="exportButton">JSONを保存</button>
+    <button class="button primary" id="importButton">＋ データを開く</button>
+    <input type="file" id="fileInput" accept=".json,application/json" hidden>
+  </div>
+</header>
+<main>
+  <div class="page-intro">
+    <div class="intro-text">
+      <div class="kicker">REFLECTION / EVIDENCE</div>
+      <h1 id="datasetTitle"></h1>
+      <p class="subtitle" id="datasetDescription"></p>
+    </div>
+    <div class="project-meta"><strong id="datasetSubject"></strong><span id="datasetDate"></span></div>
+  </div>
+  <div class="notice" id="notice" role="alert"></div>
+  <section class="workspace" aria-label="リフレクショングラフ">
+    <section class="map-panel" aria-label="関係マップ">
+      <div class="map-top">
+        <div class="map-heading">
+          <h2>関係マップ</h2>
+          <div class="legend" aria-label="凡例">
+            <span><i class="dot reflection"></i>リフレクション</span>
+            <span><i class="dot fact"></i>事実</span>
+            <span><i class="dot source"></i>原文</span>
+            <span><i class="line-sample"></i>概念の関連</span>
+          </div>
+        </div>
+        <div class="controls">
+          <input class="map-search" id="search" type="search" placeholder="ノード検索" aria-label="ノード検索">
+          <button class="button small" id="focusButton" aria-pressed="false">選択に集中</button>
+        </div>
+      </div>
+      <div class="graph-frame">
+        <svg id="graph" xmlns="http://www.w3.org/2000/svg" aria-label="円形ノードと関係リンクのグラフ"></svg>
+      </div>
+      <div class="graph-bottom">
+        <div class="stats" id="stats" aria-live="polite"></div>
+        <div class="graph-actions">
+          <button class="button zoom-btn" id="zoomOut" aria-label="縮小">−</button>
+          <span class="zoom-label" id="zoomLabel">100%</span>
+          <button class="button zoom-btn" id="zoomIn" aria-label="拡大">＋</button>
+          <button class="button small" id="resetView">全体表示</button>
+        </div>
+      </div>
+    </section>
+    <aside class="inspector" aria-label="選択項目の詳細">
+      <div class="inspector-top"><span>インスペクタ</span><span id="detailId"></span></div>
+      <div class="inspector-body" id="inspector" aria-live="polite"></div>
+    </aside>
+  </section>
+  <footer class="footer">
+    <span>ノード・リンクを選ぶと詳細を表示します。原文一致は取得済みテキストとの引用照合です。</span>
+    <a href="https://github.com/tmori/generative-agents" target="_blank" rel="noopener noreferrer">generative-agents / 2023 ↗</a>
+  </footer>
+</main>
+<dialog id="legacyDialog">
+  <div class="dialog-head"><h2>Applaud の分析ログ</h2><button class="button" id="closeLegacy">閉じる</button></div>
+  <div class="dialog-content" id="legacyContent"></div>
+</dialog>
+<script type="application/json" id="initial-data">__APPLAUD_DATA__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const SVG_NS = "http://www.w3.org/2000/svg";
+const palette = {
+  reflection: {color:"#c0a0fb", background:"#342742", radius:28, prefix:"R", label:"リフレクション"},
+  fact: {color:"#6ddac5", background:"#1b3a36", radius:18, prefix:"F", label:"事実"},
+  source: {color:"#f0bb76", background:"#382b1d", radius:25, prefix:"S", label:"原文"}
+};
+let data, nodes, edges, nodeMap, chosen, activeFact, height, graphTransform;
+let zoom = 1, panX = 0, panY = 0, drag = null;
+const graph = $("graph");
+const inspector = $("inspector");
+const make = (tag, className, text) => {
+  const item = document.createElement(tag);
+  if (className) item.className = className;
+  if (text !== undefined) item.textContent = text;
+  return item;
+};
+const svg = (tag, attrs, text) => {
+  const item = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attrs || {})) item.setAttribute(name, value);
+  if (text !== undefined) item.textContent = text;
+  return item;
+};
+function validateDataset(value) {
+  if (!value || value.format !== "applaud-reflections/1") throw new Error("未対応のJSON形式です。");
+  if (![value.title, value.subject, value.date].every(v => typeof v === "string")) throw new Error("タイトル、対象と作成日の情報が必要です。");
+  for (const key of ["reflections","facts","sources","relations"]) if (!Array.isArray(value[key])) throw new Error(key + " が配列ではありません。");
+  const ids = new Set();
+  const requireFields = (entry, fields) => {
+    if (!entry || !fields.every(k => typeof entry[k] === "string" && entry[k].length > 0)) throw new Error("必須項目がありません。");
+  };
+  for (const [key, fields] of [
+    ["reflections",["id","label","title","summary"]],
+    ["facts",["id","label","claim","sourceId","quote"]],
+    ["sources",["id","label","title","text"]]
+  ]) {
+    for (const entry of value[key]) {
+      requireFields(entry, fields);
+      if (ids.has(entry.id)) throw new Error("IDが重複しています: " + entry.id);
+      ids.add(entry.id);
+    }
+  }
+  if (!value.reflections.length || !value.sources.length) throw new Error("リフレクションと原文が必要です。");
+  const facts = new Set(value.facts.map(f => f.id));
+  const sources = new Set(value.sources.map(s => s.id));
+  const reflections = new Set(value.reflections.map(r => r.id));
+  for (const f of value.facts) if (!sources.has(f.sourceId)) throw new Error("原文IDが見つかりません: " + f.sourceId);
+  for (const r of value.reflections) {
+    if (!Array.isArray(r.evidence)) throw new Error("根拠の配列が必要です: " + r.id);
+    for (const e of r.evidence) {
+      requireFields(e, ["factId","reason"]);
+      if (!facts.has(e.factId)) throw new Error("事実IDが見つかりません: " + e.factId);
+    }
+  }
+  for (const r of value.relations) {
+    requireFields(r, ["from","to","reason"]);
+    if (!reflections.has(r.from) || !reflections.has(r.to) || r.from === r.to) throw new Error("リフレクション間のリンクが不正です。");
+  }
+  return value;
+}
+function sourceFor(fact) { return data.sources.find(s => s.id === fact.sourceId); }
+function matchFact(fact) {
+  const source = sourceFor(fact);
+  const offset = source ? source.text.indexOf(fact.quote) : -1;
+  if (offset < 0) return {matched:false, line:null, offset:-1};
+  return {matched:true, line:source.text.slice(0,offset).split("\n").length, offset};
+}
+function buildGraph() {
+  const twoFactLanes = data.facts.length > 6;
+  height = Math.max(520, Math.ceil(data.facts.length / (twoFactLanes ? 2 : 1)) * 70 + 120, data.reflections.length * 85 + 100, data.sources.length * 95 + 100);
+  nodes = [];
+  const columns = [
+    ["reflection",data.reflections,160,97],
+    ["fact",data.facts,480,82],
+    ["source",data.sources,815,103]
+  ];
+  for (const [type, entries, x, margin] of columns) {
+    entries.forEach((entry,index) => {
+      const y = entries.length === 1 ? height / 2 : margin + index * ((height - 2 * margin) / (entries.length - 1));
+      const nodeX = type === "fact" && twoFactLanes ? (index%2===0?410:565) : x;
+      nodes.push({id:entry.id, entry, type, x:nodeX, y, index, code:palette[type].prefix + String(index+1).padStart(2,"0")});
+    });
+  }
+  nodeMap = new Map(nodes.map(n => [n.id,n]));
+  edges = [];
+  for (const r of data.reflections) for (const e of r.evidence) {
+    edges.push({id:"edge-" + edges.length, from:r.id, to:e.factId, type:"ref-fact", reason:e.reason, label:"解釈の根拠"});
+  }
+  for (const f of data.facts) edges.push({id:"edge-" + edges.length, from:f.id, to:f.sourceId, type:"fact-source", reason:"取得済みの原文内で引用箇所を照合します。", label:"原文照合"});
+  for (const relation of data.relations) edges.push({...relation,id:"edge-" + edges.length,type:"relation"});
+  graph.setAttribute("viewBox","0 0 960 " + height);
+  graph.replaceChildren();
+  graphTransform = svg("g",{class:"map-layer"});
+  graph.append(graphTransform);
+  for (const [type,entries,x] of columns) {
+    graphTransform.append(svg("text",{x,y:44,class:"column-heading","text-anchor":"middle"}, ({reflection:"REFLECTION",fact:"EVIDENCE",source:"SOURCE"})[type]));
+    graphTransform.append(svg("line",{x1:x-49,x2:x+49,y1:57,y2:57,class:"column-rule"}));
+  }
+  for (const edge of edges) {
+    const g = svg("g",{class:"edge-hit",tabindex:"0",role:"button","aria-label":nodeMap.get(edge.from).entry.label + " — " + nodeMap.get(edge.to).entry.label + "のリンク","data-edge":edge.id});
+    const from = nodeMap.get(edge.from), to = nodeMap.get(edge.to);
+    const ar = palette[from.type].radius, br = palette[to.type].radius;
+    let path;
+    if (edge.type === "relation") {
+      const left = from.x - ar - 48;
+      path = "M"+(from.x-ar)+","+from.y+" C"+left+","+from.y+" "+left+","+to.y+" "+(to.x-br)+","+to.y;
+    } else {
+      const x1 = from.x+ar, x2 = to.x-br, span = (x2-x1)*.46;
+      path = "M"+x1+","+from.y+" C"+(x1+span)+","+from.y+" "+(x2-span)+","+to.y+" "+x2+","+to.y;
+    }
+    g.append(svg("path",{d:path,class:"edge "+edge.type}),svg("path",{d:path,class:"edge-target"}));
+    g.addEventListener("click", () => selectEdge(edge.id));
+    g.addEventListener("keydown", event => activateKey(event,()=>selectEdge(edge.id)));
+    edge.element=g;
+    graphTransform.append(g);
+  }
+  for (const node of nodes) {
+    const color = palette[node.type], r = color.radius;
+    const g = svg("g",{class:"graph-node","data-node":node.id,tabindex:"0",role:"button","aria-label":color.label+" "+node.entry.label,transform:"translate("+node.x+","+node.y+")",style:"--node-color:"+color.color+";--node-bg:"+color.background});
+    g.append(svg("circle",{r:r+6,class:"outer-ring"}),svg("circle",{r,class:"circle"}),svg("text",{x:0,y:1,class:"code"},node.code));
+    const label = node.entry.label;
+    const labelLines = label.length > 12 ? [label.slice(0,12),label.slice(12)] : [label];
+    labelLines.forEach((line,i)=>g.append(svg("text",{x:0,y:r+17+i*14,class:"node-label"},line)));
+    if (node.type === "fact") {
+      const matched=matchFact(node.entry).matched;
+      if (!matched) g.classList.add("mismatch");
+      g.append(svg("circle",{cx:r*.73,cy:-r*.73,r:4.2,class:"match-dot"+(matched?"":" bad")}));
+    }
+    g.addEventListener("click",()=>selectNode(node.id));
+    g.addEventListener("keydown",event=>activateKey(event,()=>selectNode(node.id)));
+    node.element=g;
+    graphTransform.append(g);
+  }
+  updateTransform();
+}
+function activateKey(event, action) {
+  if(event.key==="Enter" || event.key===" ") {event.preventDefault();action();}
+}
+function relatedSet() {
+  const selected = new Set();
+  if (chosen.kind === "edge") {
+    const e = edges.find(e=>e.id===chosen.id);
+    selected.add(e.from);selected.add(e.to);
+  } else {
+    selected.add(chosen.id);
+    for(const e of edges) {
+      if (e.from===chosen.id) selected.add(e.to);
+      if (e.to===chosen.id) selected.add(e.from);
+    }
+    const current = nodeMap.get(chosen.id);
+    if (current?.type==="reflection") {
+      for(const f of current.entry.evidence) selected.add(nodeMap.get(f.factId).entry.sourceId);
+    }
+    if (current?.type==="source") {
+      for(const fact of data.facts.filter(f=>f.sourceId===current.id)) {
+        for(const r of data.reflections.filter(r=>r.evidence.some(e=>e.factId===fact.id))) selected.add(r.id);
+      }
+    }
+  }
+  return selected;
+}
+function renderSelection() {
+  const related = relatedSet();
+  const focusOn = $("focusButton").getAttribute("aria-pressed")==="true";
+  const query = $("search").value.trim().toLowerCase();
+  const searchMatches = node=>!query || [node.entry.label,node.entry.title,node.entry.claim,node.entry.summary,node.code].some(v=>typeof v==="string"&&v.toLowerCase().includes(query));
+  for (const node of nodes) {
+    const el = node.element;
+    const selected = chosen.kind==="node" && chosen.id===node.id;
+    el.classList.toggle("selected",selected);
+    el.classList.toggle("dim",(focusOn&&!related.has(node.id))||!searchMatches(node));
+    el.setAttribute("aria-pressed",String(selected));
+  }
+  for(const edge of edges) {
+    const group = edge.element;
+    const path = group.querySelector(".edge");
+    const selectedEdge = chosen.kind==="edge" && chosen.id===edge.id;
+    const neighbor = related.has(edge.from)&&related.has(edge.to) && (edge.from===chosen.id || edge.to===chosen.id || edge.type==="fact-source");
+    path.classList.toggle("highlight",selectedEdge||neighbor);
+    path.classList.toggle("muted", (focusOn && !selectedEdge && !neighbor)||(!searchMatches(nodeMap.get(edge.from))&&!searchMatches(nodeMap.get(edge.to))));
+  }
+}
+function selectNode(id,factForHighlight=null) {
+  if(!nodeMap.has(id)) return;
+  chosen = {kind:"node",id}; activeFact=factForHighlight; renderSelection(); renderInspector();
+}
+function selectEdge(id) { chosen={kind:"edge",id}; activeFact=null; renderSelection();renderInspector(); }
+function appendSection(parent,title,count) {
+  const h=make("h3","section-title",title);
+  if(count!==undefined) h.append(make("span","",String(count)));
+  parent.append(h);
+}
+function statusBadge(fact) {
+  const match=matchFact(fact);
+  return make("span","status"+(match.matched?"":" bad"),match.matched?"原文一致":"要確認");
+}
+function actionLink(text,fn) {
+  const b=make("button","text-button",text);b.type="button";
+  b.append(make("span","arrow","→"));
+  b.addEventListener("click",fn);
+  return b;
+}
+function safeLink(url,text) {
+  if(typeof url!=="string" || !/^https?:\/\//i.test(url)) return null;
+  const a=make("a","",text);a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a;
+}
+function headerFor(node,title) {
+  const type=make("div","item-type");
+  type.append(make("i","dot "+node.type),document.createTextNode(node.code+" · "+palette[node.type].label));
+  inspector.append(type,make("h2","item-title",title));
+}
+function evidenceCard(refLink) {
+  const f=nodeMap.get(refLink.factId), fact=f.entry;
+  const card=make("article","evidence-card");
+  const meta=make("div","evidence-meta");
+  meta.append(make("span","eyebrow",f.code+" / "+sourceFor(fact).id),statusBadge(fact));
+  card.append(meta,make("h4","",fact.label),make("blockquote","quote",fact.quote),make("p","reason",refLink.reason));
+  card.append(actionLink("事実ノードを確認",()=>selectNode(f.id)));
+  card.append(actionLink("原文と照合",()=>selectNode(fact.sourceId,fact.id)));
+  return card;
+}
+function linkedNode(id,label,fn) {
+  const node=nodeMap.get(id);
+  const b=make("button","list-button");b.type="button";
+  b.append(make("span","",node.code+" · "+(label||node.entry.label)),make("span","", "→"));
+  b.addEventListener("click",fn||(()=>selectNode(id)));
+  return b;
+}
+function sourceBox(source) {
+  const b=make("div","source-box");
+  b.append(make("span","eyebrow source",source.id),make("div","",source.title),make("span","meta",[source.kind,source.date,source.coverage].filter(Boolean).join(" · ")));
+  const link=safeLink(source.url,"公開された原文を開く ↗");
+  if(link)b.append(link);
+  const archived=safeLink(source.archiveUrl,"当時の入力ファイル ↗");
+  if(archived)b.append(archived);
+  return b;
+}
+function renderReflection(node) {
+  const r=node.entry; headerFor(node,r.title);
+  inspector.append(make("p","item-summary",r.summary));
+  appendSection(inspector,"根拠となる事実",r.evidence.length);
+  for(const link of r.evidence) inspector.append(evidenceCard(link));
+  const relations=edges.filter(e=>e.type==="relation"&&(e.from===r.id||e.to===r.id));
+  if(relations.length) {
+    appendSection(inspector,"関連するリフレクション",relations.length);
+    for(const edge of relations) {
+      const other=nodeMap.get(edge.from===r.id?edge.to:edge.from);
+      const b=make("button","relation-card");b.type="button";b.append(make("strong","",other.code+" · "+other.entry.label),make("span","",edge.reason));
+      b.addEventListener("click",()=>selectEdge(edge.id));inspector.append(b);
+    }
+  }
+  if(r.caveat) { appendSection(inspector,"まだわからないこと");inspector.append(make("p","limitations",r.caveat)); }
+}
+function renderFact(node) {
+  const f=node.entry;headerFor(node,f.label);inspector.append(make("p","item-summary",f.claim));
+  const match=matchFact(f);
+  const badge=make("div","evidence-meta");badge.append(statusBadge(f),make("span","reason",match.matched?"取得テキスト "+match.line+" 行目":"引用が原文スナップショットに存在しません"));
+  inspector.append(badge,make("blockquote","quote",f.quote));
+  appendSection(inspector,"出典");inspector.append(sourceBox(sourceFor(f)));
+  inspector.append(linkedNode(f.sourceId,"原文の該当箇所を表示",()=>selectNode(f.sourceId,f.id)));
+  const refs=data.reflections.filter(r=>r.evidence.some(e=>e.factId===f.id));
+  appendSection(inspector,"この事実とつながる解釈",refs.length);
+  for(const r of refs) inspector.append(linkedNode(r.id));
+}
+function renderSource(node) {
+  const source=node.entry;headerFor(node,source.title);inspector.append(sourceBox(source));
+  const linked=data.facts.filter(f=>f.sourceId===source.id);
+  appendSection(inspector,"引用箇所",linked.length);
+  for(const fact of linked) {
+    const b=linkedNode(fact.id,nodeMap.get(fact.id).entry.label);
+    b.insertBefore(statusBadge(fact),b.lastChild);inspector.append(b);
+  }
+  appendSection(inspector,"取得済み原文");
+  const text=make("div","source-text");
+  const matches=linked.map(f=>({id:f.id,quote:f.quote,...matchFact(f)})).filter(f=>f.matched).sort((a,b)=>a.offset-b.offset);
+  let offset=0;
+  for(const match of matches) {
+    if(match.offset<offset) continue;
+    text.append(document.createTextNode(source.text.slice(offset,match.offset)));
+    const mark=make("mark",activeFact===match.id?"active":"",match.quote);
+    mark.dataset.fact=match.id;
+    text.append(mark);offset=match.offset+match.quote.length;
+  }
+  text.append(document.createTextNode(source.text.slice(offset)));inspector.append(text);
+  if(activeFact) {
+    const active=[...text.querySelectorAll("mark")].find(m=>m.dataset.fact===activeFact);
+    if(active) requestAnimationFrame(()=>{text.scrollTop=active.offsetTop-text.offsetTop-18;});
+  }
+}
+function renderEdge(edge) {
+  const from=nodeMap.get(edge.from),to=nodeMap.get(edge.to);
+  const kind=make("div","item-type","LINK · "+(edge.label||"概念の関連"));
+  inspector.append(kind,make("h2","item-title",from.entry.label+" ↔ "+to.entry.label),make("p","item-summary",edge.reason));
+  appendSection(inspector,"接続元");
+  inspector.append(linkedNode(from.id));
+  appendSection(inspector,"接続先");
+  inspector.append(linkedNode(to.id));
+  if(edge.type==="ref-fact") inspector.append(evidenceCard({factId:to.id,reason:edge.reason}));
+  if(edge.type==="fact-source") {
+    inspector.append(statusBadge(from.entry),make("blockquote","quote",from.entry.quote),sourceBox(to.entry),linkedNode(to.id,"原文を照合",()=>selectNode(to.id,from.id)));
+  }
+  if(edge.type==="relation") inspector.append(make("p","limitations","概念間の関係はAIの解釈です。事実を介したリンクを選択すると引用を確認できます。"));
+}
+function renderInspector() {
+  inspector.replaceChildren();
+  inspector.scrollTop=0;
+  if(chosen.kind==="edge") {
+    $("detailId").textContent="LINK";renderEdge(edges.find(e=>e.id===chosen.id));return;
+  }
+  const node=nodeMap.get(chosen.id);
+  $("detailId").textContent=node.code;
+  ({reflection:renderReflection,fact:renderFact,source:renderSource})[node.type](node);
+}
+function renderStats() {
+  const stats=$("stats");stats.replaceChildren();
+  for(const [label,count] of [["気づき",data.reflections.length],["事実",data.facts.length],["原文",data.sources.length],["引用一致",data.facts.filter(f=>matchFact(f).matched).length+"/"+data.facts.length]]) {
+    const item=make("span","",label);item.append(make("strong","",String(count)));stats.append(item);
+  }
+}
+function loadDataset(value) {
+  data=validateDataset(value);
+  $("datasetTitle").textContent=data.title;
+  $("datasetDescription").textContent=data.description||"";
+  $("datasetSubject").textContent=data.subject;
+  $("datasetDate").textContent=data.date;
+  $("legacyButton").disabled=!data.legacy;
+  $("search").value="";
+  $("focusButton").setAttribute("aria-pressed","false");
+  zoom=1;panX=0;panY=0;
+  buildGraph();
+  renderStats();
+  selectNode(data.reflections[0].id);
+}
+function updateTransform() {
+  if(graphTransform) graphTransform.setAttribute("transform","translate("+panX+","+panY+") scale("+zoom+")");
+  $("zoomLabel").textContent=Math.round(zoom*100)+"%";
+}
+function setZoom(target, cx=480, cy=height/2) {
+  const newZoom=Math.max(.55,Math.min(3.5,target));
+  const factor=newZoom/zoom;
+  panX=cx-(cx-panX)*factor;panY=cy-(cy-panY)*factor;zoom=newZoom;updateTransform();
+}
+function svgPoint(event) {
+  const point=graph.createSVGPoint();point.x=event.clientX;point.y=event.clientY;
+  return point.matrixTransform(graph.getScreenCTM().inverse());
+}
+graph.addEventListener("pointerdown",event=>{
+  if(event.button!==0||event.target.closest("[data-node],[data-edge]"))return;
+  const p=svgPoint(event);drag={x:p.x,y:p.y,panX,panY};graph.setPointerCapture(event.pointerId);graph.style.cursor="grabbing";
+});
+graph.addEventListener("pointermove",event=>{
+  if(!drag)return;const p=svgPoint(event);panX=drag.panX+p.x-drag.x;panY=drag.panY+p.y-drag.y;updateTransform();
+});
+for(const event of ["pointerup","pointercancel"])graph.addEventListener(event,()=>{drag=null;graph.style.cursor="";});
+graph.addEventListener("wheel",event=>{
+  if(!event.ctrlKey&&!event.metaKey)return;event.preventDefault();const p=svgPoint(event);setZoom(zoom*Math.exp(-event.deltaY*.002),p.x,p.y);
+},{passive:false});
+$("zoomIn").addEventListener("click",()=>setZoom(zoom*1.2));
+$("zoomOut").addEventListener("click",()=>setZoom(zoom/1.2));
+$("resetView").addEventListener("click",()=>{zoom=1;panX=0;panY=0;updateTransform();$("search").value="";$("focusButton").setAttribute("aria-pressed","false");renderSelection();});
+$("focusButton").addEventListener("click",event=>{event.currentTarget.setAttribute("aria-pressed",String(event.currentTarget.getAttribute("aria-pressed")!=="true"));renderSelection();});
+$("search").addEventListener("input",renderSelection);
+$("search").addEventListener("keydown",event=>{
+  if(event.key!=="Enter")return;const q=event.target.value.trim().toLowerCase();
+  const found=nodes.find(n=>q&&[n.entry.label,n.entry.title,n.code].some(t=>typeof t==="string"&&t.toLowerCase().includes(q)));
+  if(found)selectNode(found.id);
+});
+$("importButton").addEventListener("click",()=>$("fileInput").click());
+$("fileInput").addEventListener("change",async event=>{
+  try {
+    const file=event.target.files[0];if(!file)return;
+    const next=JSON.parse(await file.text());validateDataset(next);loadDataset(next);
+    $("notice").textContent="";
+  } catch(error) { $("notice").textContent="読み込めませんでした。"+error.message; }
+  finally {event.target.value="";}
+});
+$("exportButton").addEventListener("click",()=>{
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
+  const url=URL.createObjectURL(blob),a=make("a");a.href=url;a.download="applaud-reflection.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+});
+$("legacyButton").addEventListener("click",()=>{
+  if(!data.legacy)return;
+  const content=$("legacyContent");content.replaceChildren();
+  const link=safeLink(data.legacy.url,"GitHubの元データ ↗");if(link)content.append(link);
+  content.append(make("p","item-summary","リフレクションJSON、参照文書IDと回答を保存しています。スコアは分析時のモデル出力です。"));
+  for(const [label,value] of [["リフレクション",data.legacy.reflection],["文書ごとの質問と回答",data.legacy.memory],["最終回答",data.legacy.answer]]) {
+    if(value===undefined)continue;
+    const details=make("details");details.open=label==="リフレクション";
+    details.append(make("summary","",label),make("pre","",typeof value==="string"?value:JSON.stringify(value,null,2)));content.append(details);
+  }
+  $("legacyDialog").showModal();
+});
+$("closeLegacy").addEventListener("click",()=>$("legacyDialog").close());
+loadDataset(JSON.parse($("initial-data").textContent));
+</script>
+</body>
+</html>

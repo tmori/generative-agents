@@ -3,7 +3,6 @@
 
 from plan import Plan
 from prompt_template import PromptTemplate
-from db_manager import get_qa
 from question import TextQa
 import sys
 
@@ -69,6 +68,7 @@ if __name__ == "__main__":
         doc_id = ret[1]
         question = ret[2]
         if query_mode == "db_query":
+            from db_manager import get_qa
             qa = get_qa(db_dir, doc_id)
         else:
             qa = TextQa.get_qa(db_dir, doc_id)

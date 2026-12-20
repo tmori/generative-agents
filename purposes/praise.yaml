@@ -1,0 +1,24 @@
+# Example purpose: find unnoticed good traits and write praise with evidence.
+# `kb init` copies this file into $APPLAUD_HOME/purposes/.
+name: praise
+question: >
+  この人の、本人も気づいていない良さを見つけ、
+  具体的な行動や発言を引用して、本人が感動するような褒め言葉を考える。
+subjects: [kanetugu2018]
+terms:
+  kinds: [trait]
+  show: [trait]
+evidence:
+  good:
+    - 具体的な行動や発言
+    - 誰も気づいていない、本人も気づいていない所
+  weak:
+    - 誰でも知っていること、本人が知っていること
+    - 根拠のない「素晴らしい」
+confidence: default
+output:
+  kind: praise
+  starts_with: 「会話のログから、<NAME> さんの個性を見てみると、多くの方が気付かないような素敵な特徴が見つけられます。」
+language: ja
+limits:
+  max_turns: 60
