@@ -308,7 +308,14 @@ KnownInfo に足す項目:
 | `kb view` | ビジュアライザの HTML を作る（5章） | 使わない |
 | `applaud run <purpose.yaml> --provider claude-code\|codex` | 手順書と目的の YAML を渡して AI を1回起動する。課金防止（API の鍵を消し、ログインを1回確かめる）と、使用量・時間を `runs/` に残す | 使う |
 
-検索の道具は作りません。AI が自分の検索を使います。今の PR の `agent_backend.py` にある課金防止の部分は、`applaud run` がそのまま使います。`kb check` は、`inputs.yaml` と目的の YAML の形も確かめます。2023年のパイプライン（`do_applaud.bash` ほか）は、比べる相手として残します。
+検索の道具は作りません。AI が自分の検索を使います。今の PR の `agent_backend.py` にある課金防止の部分は、`applaud run` がそのまま使います。`kb check` は、`inputs.yaml` と目的の YAML の形も確かめます。
+
+### 4.1 課金を防ぐ仕組み（`kb run`）
+
+1. API の鍵とプロバイダ切り替えの環境変数を消す（今の PR の `agent_backend.py` と同じ）。
+2. **呼び出し元の環境変数を渡さない（2026-12-20 段階3で追加）。** 別の Claude Code の中から起動すると、`CLAUDE_CODE_SIMPLE=1`（OAuth を使わず API の鍵だけで認証するモード）などが子に引き継がれる。`CLAUDE_CODE_*`、`ANTHROPIC_*`、`OPENAI_*`、`CODEX_*` を全部外して起動する。
+3. **契約の種類まで確かめる（同）。** `claude auth status` が `authMethod: claude.ai` でも、`subscriptionType` が空のログインでは、問い合わせが API のクレジットに回る。段階3の最初の実行で、実際に「Credit balance is too low」で止まった（残高不足のため課金はされていない）。契約の種類が空なら、何も送らずに止める。
+4. Claude Code は `--restricted` で起動する。ファイルの道具は作業フォルダの中だけ、ネットワークなし、森さんの設定や MCP サーバーは読まない。コマンドは `kb check` だけ許す。2023年のパイプライン（`do_applaud.bash` ほか）は、比べる相手として残します。
 
 ## 5. ビジュアライザ（いちばん大事な部分）
 
