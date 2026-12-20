@@ -24,6 +24,9 @@ class Plan:
 
     def update_status_done(self, plan_id: int, memory_id: int):
         self.data.loc[self.data["PlanID"] == plan_id, "Status"] = "Done"
+        # ResultID starts as an empty string and becomes a numeric memory ID.
+        # Preserve that mixed representation with pandas 3's inferred string dtype.
+        self.data["ResultID"] = self.data["ResultID"].astype(object)
         self.data.loc[self.data["PlanID"] == plan_id, "ResultID"] = memory_id
 
     def save_to_json(self, file_path):

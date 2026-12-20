@@ -1,22 +1,16 @@
 #!/usr/bin/python
 # -*- coding: utf-8 -*-
 
-from langchain.agents import Tool
-from langchain.memory import ConversationBufferMemory
-from langchain.chat_models import ChatOpenAI
-from langchain.utilities import SerpAPIWrapper
-from langchain.agents import initialize_agent
-from langchain.agents import AgentType
-#from getpass import getpass
 import os
-import openai
 import traceback
-
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-tools = []
+from agent_backend import request, selected_provider
 
 # OpenAI APIでモデルを指定して応答を取得する
 def get_response(question):
+    provider = selected_provider()
+    if provider != "openai":
+        return request(question, provider=provider)
+    import openai
     response = openai.ChatCompletion.create(
         model="gpt-4-0613",
 #        model="gpt-4",
@@ -40,7 +34,7 @@ class TextQa:
             "answer": res
         }
     def qa(self, question):
-        with open(self.filepath, "r") as file:
+        with open(self.filepath, "r", encoding="utf-8") as file:
             text_data = file.read()
             prompt = f"Input Question: {question}\nInput Text Data: {text_data}\n"
             return self.get_answer(prompt)

@@ -1,11 +1,40 @@
 #!/bin/bash
+set -e
+set -o pipefail
 export PYTHONPATH=${PYTHONPATH}:`pwd`
 
-if [ $# -ne 1 ]
-then
-    echo "Usage: $0 <name>"
+usage() {
+    echo "Usage: $0 [--provider codex|claude-code] <name>"
+}
+if [ "${1:-}" = "--help" ]; then
+    usage
+    exit 0
+fi
+if [ "${1:-}" = "--provider" ] && [ "$#" -eq 3 ]; then
+    APPLAUD_PROVIDER="$2"
+    shift 2
+fi
+if [ "$#" -ne 1 ]; then
+    usage
     exit 1
 fi
+if [ -z "${APPLAUD_PROVIDER:-}" ] && [ -t 0 ]; then
+    echo "Select the agent:"
+    select APPLAUD_PROVIDER in codex claude-code; do
+        if [ -n "$APPLAUD_PROVIDER" ]; then break; fi
+    done
+fi
+case "${APPLAUD_PROVIDER:-}" in
+    codex) agent=codex ;;
+    claude-code) agent=claude ;;
+    *) usage; exit 1 ;;
+esac
+if ! command -v "$agent" >/dev/null 2>&1; then
+    echo "ERROR: $agent CLI is not on PATH." >&2
+    exit 1
+fi
+export APPLAUD_PROVIDER
+echo "INFO: Agent provider: $APPLAUD_PROVIDER"
 cp param_templates/applaud_params.json params.json
 
 PRMT_TMP_PATH=`python3 params.py "prompt_templates_path"`
@@ -177,3 +206,10 @@ do
     cp -rp test/* ${query_dir}/${dir_name}/
 
 done
+
+python3 tools/applaud_graph.py from-run \
+    --provider "$APPLAUD_PROVIDER" \
+    --name "$name" \
+    --documents "$DOCUMENT_PATH" \
+    --results "$query_dir/q_2/result" \
+    --output-dir build/applaud

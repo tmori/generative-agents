@@ -1,0 +1,14 @@
+{
+  "chap01": {
+    "title": "今さらなぜCPUエミュレータを自作しようとおもったのか？",
+    "label": "Athrillの原点",
+    "kind": "Qiita",
+    "url": "https://qiita.com/kanetugu2018/items/d692e612c3d4d715c0ad"
+  },
+  "chap02": {
+    "title": "ARM版マイコンシミュレータを Mac/Linux/Windows 環境で自作した話",
+    "label": "ARM版への挑戦",
+    "kind": "Qiita",
+    "url": "https://qiita.com/kanetugu2018/items/14b42fbfcc690ca36580"
+  }
+}

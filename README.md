@@ -1,4 +1,77 @@
 # generative-agents
+
+## Applaud with Codex or Claude Code
+
+Applaud's original planning, document QA, reflection and evaluation pipeline can
+use either coding agent as its language-model backend. The browser graph links
+each reflection to evidence, exact quotations and their source documents.
+
+Choose a locally installed CLI signed in through your ChatGPT or Claude
+subscription account. Only the text pipeline is required, so install the
+local Python dependencies:
+
+```bash
+python3 -m pip install pandas
+```
+
+The optional `tiktoken` package provides more precise token estimation.
+
+```bash
+bash tools/do_applaud.bash --provider codex "kanetugu2018"
+bash tools/do_applaud.bash --provider claude-code "kanetugu2018"
+```
+
+Or run `bash tools/do_applaud.bash "kanetugu2018"` interactively to select the
+agent. The final artifacts are generated at:
+
+- `build/applaud/reflection.json`
+- `build/applaud/reflection.html` (open this file directly in a browser)
+
+The HTML is self-contained, works offline, and lets you select nodes, follow
+links, inspect exact quotations, and open other graph JSON files. The original
+run is available in the analysis-log panel. To attach public source links, put
+optional metadata indexed by DocumentID in
+`applaud_data/documents/source_metadata.json`.
+
+The backend invokes the official non-interactive CLI (`codex exec` or
+`claude --print`) using its saved subscription login. It checks the login mode,
+removes common API-key/provider override variables from the child environment,
+and fails instead of falling back to the OpenAI API. Inference still uses the
+selected account's usage allowance; enabled extra usage or credits may be billed
+by that account. The default similarity selector is local character n-gram cosine
+similarity, which requires no additional model requests. Set
+`APPLAUD_SIMILARITY=agent` to request semantic scores from the selected agent.
+`APPLAUD_MODEL` and `APPLAUD_TIMEOUT_SECONDS` are optional overrides.
+
+For Codex, the [non-interactive CLI](https://developers.openai.com/codex/noninteractive)
+is the supported scripting interface. The
+[former Codex MCP server](https://developers.openai.com/codex/mcp-server)
+has been retired.
+
+### View an existing graph without model requests
+
+```bash
+python3 tools/applaud_graph.py render applaud_data/examples/reflection.json build/applaud/reflection.html
+```
+
+Open the resulting HTML in a browser. It checks source IDs and quotation matches
+locally. A missing quote is shown as needing review instead of verified.
+
+To visualize the results of an existing run with a selected agent:
+
+```bash
+python3 tools/applaud_graph.py from-run --provider codex --name "kanetugu2018" \
+  --documents applaud_data/documents --results applaud_data/query_dir/q_2/result \
+  --output-dir build/applaud
+```
+
+This command makes one new agent request to enrich the old reflection results
+with exact source quotations. The older API-based document database and
+general query examples below are legacy functionality; invoking their shared
+response and embedding functions now requires explicitly setting
+`APPLAUD_PROVIDER=openai`, and their original API models and dependencies may
+require migration.
+
 There are 3 Plans to answer the question for multiple documents using LLM.
 
 In this repository, we are experimenting Plan C using generative-agents.

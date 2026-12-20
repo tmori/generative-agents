@@ -1,7 +1,6 @@
 #!/usr/bin/python
 # -*- coding: utf-8 -*-
 import re
-import openai
 from prompt_template import PromptTemplate
 from memory_stream import MemoryStream
 
@@ -18,9 +17,11 @@ class Query:
         query = prompt_query_template.get_prompt(sub_question=sub_question)
         try:
             reply = self.qa({"question": query})
-        except openai.error.InvalidRequestError as e:
+        except Exception as e:
+            if e.__class__.__name__ not in {"InvalidRequestError", "BadRequestError"}:
+                raise
             print("ERROR: can not query:" + query)
-            print("ERROR:" + e)
+            print("ERROR:" + str(e))
             return -1
 
         print(reply)
