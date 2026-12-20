@@ -354,6 +354,13 @@ class FakeBackend:
         return {"PATH": "/usr/bin"}
 
 
+def plan_status(plan="max", method="claude.ai"):
+    def runner(command, **kwargs):
+        body = {"loggedIn": True, "authMethod": method, "apiProvider": "firstParty", "subscriptionType": plan}
+        return subprocess.CompletedProcess(command, 0, json.dumps(body), "")
+    return runner
+
+
 class RunTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="applaud-run-"))
@@ -398,7 +405,8 @@ class RunTests(unittest.TestCase):
     def test_successful_run_updates_state_and_index(self):
         runner, calls = self.agent()
         backend = FakeBackend()
-        record = run_mod.run(self.home, "praise", runner=runner, backend=backend, log=lambda *_: None)
+        record = run_mod.run(self.home, "praise", runner=runner, backend=backend, log=lambda *_: None,
+                              plan_runner=plan_status())
         self.assertEqual(record["status"], "ok")
         self.assertEqual(backend.checked, ["claude-code"])
         self.assertEqual(record["after"]["facts"], 1)
@@ -423,14 +431,16 @@ class RunTests(unittest.TestCase):
 
     def test_bad_fact_fails_the_run_and_keeps_state(self):
         runner, _ = self.agent(quote="原文にない言葉")
-        record = run_mod.run(self.home, "praise", runner=runner, backend=FakeBackend(), log=lambda *_: None)
+        record = run_mod.run(self.home, "praise", runner=runner, backend=FakeBackend(), log=lambda *_: None,
+                              plan_runner=plan_status())
         self.assertEqual(record["status"], "failed")
         self.assertFalse((self.home / "applaud_data" / "state" / "praise.json").exists())
         self.assertTrue(any(i["code"] == "quote-not-found" for i in record["issues"]))
 
     def test_agent_error_fails_the_run(self):
         runner, _ = self.agent(fail=True)
-        record = run_mod.run(self.home, "praise", runner=runner, backend=FakeBackend(), log=lambda *_: None)
+        record = run_mod.run(self.home, "praise", runner=runner, backend=FakeBackend(), log=lambda *_: None,
+                              plan_runner=plan_status())
         self.assertEqual(record["status"], "failed")
 
     def test_no_subscription_means_no_request(self):
@@ -439,6 +449,20 @@ class RunTests(unittest.TestCase):
             run_mod.run(self.home, "praise", runner=runner, backend=FakeBackend(logged_in=False),
                         log=lambda *_: None)
         self.assertEqual(calls, [])
+
+    def test_missing_plan_means_no_request(self):
+        runner, calls = self.agent()
+        with self.assertRaises(run_mod.PlanError):
+            run_mod.run(self.home, "praise", runner=runner, backend=FakeBackend(), log=lambda *_: None,
+                        plan_runner=plan_status(plan=None))
+        self.assertEqual(calls, [])
+        runs = list((self.home / "applaud_data" / "runs").iterdir())
+        self.assertEqual(json.loads((runs[0] / "run.json").read_text())["status"], "refused")
+
+    def test_inherited_host_variables_are_removed(self):
+        env = run_mod.clean_environment({"PATH": "/bin", "HOME": "/h", "CLAUDE_CODE_SIMPLE": "1",
+                                         "ANTHROPIC_BASE_URL": "x", "CLAUDECODE": "1", "OPENAI_API_KEY": "k"})
+        self.assertEqual(env, {"PATH": "/bin", "HOME": "/h"})
 
     def test_dry_run_calls_nothing(self):
         runner, calls = self.agent()

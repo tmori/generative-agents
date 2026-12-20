@@ -91,6 +91,48 @@ def _backend():
     return agent_backend
 
 
+INHERITED_PREFIXES = ("CLAUDE_CODE_", "ANTHROPIC_", "CLAUDECODE", "CLAUDE_AGENT_", "OPENAI_", "CODEX_")
+
+
+def clean_environment(env):
+    """Drop every Claude/Anthropic/OpenAI variable inherited from the caller.
+
+    Launched from inside another Claude Code session, the child would otherwise
+    inherit that host's settings, e.g. CLAUDE_CODE_SIMPLE=1, which skips the
+    OAuth (subscription) login and authenticates with API credentials only.
+    """
+    return {k: v for k, v in env.items() if not k.startswith(INHERITED_PREFIXES)}
+
+
+class PlanError(RuntimeError):
+    pass
+
+
+def require_subscription_plan(directory, env, runner=subprocess.run):
+    """Refuse unless the CLI reports a claude.ai login with a subscription plan.
+
+    `loggedIn` with `authMethod: claude.ai` is not enough: an account without a
+    plan sends requests to API credits ("Credit balance is too low").
+    """
+    try:
+        result = runner(["claude", "auth", "status", "--json"], cwd=directory, env=env, text=True,
+                        encoding="utf-8", capture_output=True, timeout=20, check=False)
+        status = json.loads(result.stdout)
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, TypeError) as e:
+        raise PlanError(f"could not read the Claude Code login status: {e}") from e
+    plan = status.get("subscriptionType") if isinstance(status, dict) else None
+    if not (isinstance(status, dict) and status.get("loggedIn") is True
+            and status.get("authMethod") == "claude.ai"
+            and status.get("apiProvider", "firstParty") == "firstParty" and plan):
+        raise PlanError(
+            "Claude Code does not report a subscription plan for this login "
+            f"(authMethod={status.get('authMethod') if isinstance(status, dict) else None}, "
+            f"subscriptionType={plan}); requests could be billed to API credits, so nothing was sent. "
+            "Log in with the subscription account (claude auth login) and check `claude auth status`."
+        )
+    return plan
+
+
 def claude_command(prompt, max_turns):
     """Claude Code in restricted mode: file tools confined to the home, no web,
     no settings or MCP servers of the user, and only `kb check` as a command."""
@@ -131,7 +173,7 @@ def _summary(store):
 
 
 def run(home, purpose, provider="claude-code", max_turns=None, timeout=DEFAULT_TIMEOUT,
-        dry_run=False, runner=subprocess.run, backend=None, log=print):
+        dry_run=False, runner=subprocess.run, backend=None, log=print, plan_runner=subprocess.run):
     home = Path(home).resolve()
     guard_writable(home)
     if provider != "claude-code":
@@ -166,8 +208,14 @@ def run(home, purpose, provider="claude-code", max_turns=None, timeout=DEFAULT_T
         return record
 
     backend = backend or _backend()
-    backend._check_subscription(provider, str(home))      # raises before any inference
-    env = backend._subscription_environment()
+    env = clean_environment(backend._subscription_environment())
+    try:                                                 # both raise before any inference
+        backend._check_subscription(provider, str(home))
+        record["plan"] = require_subscription_plan(home, env, runner=plan_runner)
+    except Exception as e:
+        record.update(status="refused", reason=str(e))
+        (run_dir / "run.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        raise
     env["APPLAUD_HOME"] = str(home)
     log(f"run {run_id}: starting Claude Code (max {turns} turns)")
     started = time.monotonic()
