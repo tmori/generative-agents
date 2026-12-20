@@ -33,7 +33,12 @@ main { display:grid; grid-template-columns:minmax(0,1fr) minmax(340px,420px); ga
 .legend { display:flex; gap:14px; flex-wrap:wrap; align-items:center; }
 .legend svg { vertical-align:middle; margin-right:4px; }
 #map { flex:1; min-height:0; width:100%; display:block; background-color:#11171e; background-image:radial-gradient(#2b3540 .65px,transparent .65px); background-size:19px 19px; touch-action:none; cursor:grab; }
+#map { user-select:none; -webkit-user-select:none; }
 #map.dragging { cursor:grabbing; }
+.modes { display:inline-flex; gap:6px; margin-left:8px; }
+.modes button { background:#1b232b; color:#c9d3da; border:1px solid #33404c; border-radius:6px; padding:3px 10px; font-size:12px; cursor:pointer; }
+.modes button[aria-pressed="true"] { background:#2b3a46; color:#fff; border-color:#6ddac5; }
+.near { margin:4px 0; color:#aeb9c2; font-size:13px; }
 .edge { stroke:#8f7db2; stroke-width:1.4; opacity:.55; fill:none; }
 .edge.case { stroke:var(--warn); stroke-dasharray:3 4; }
 .edge.missing { stroke:#6b7785; stroke-dasharray:2 5; }
@@ -108,7 +113,10 @@ ul.plain li { border-bottom:1px solid var(--line); padding:7px 0; font-size:12.5
       <span class="legend">
         <span><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="#6ddac5" fill-opacity=".8" stroke="#6ddac5"/></svg>根拠あり</span>
         <span><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="#6ddac5" fill-opacity=".3" stroke="#6ddac5" stroke-dasharray="3 2"/></svg>根拠未確認（点線）</span>
-        <span>大きさ = 根拠の事実の数・濃さ = 確からしさ・点の中の数字 = わかったことの数・点はドラッグで動かせます</span>
+        <span id="legendText">大きさ = 根拠の事実の数・濃さ = 確からしさ・点の中の数字 = わかったことの数・点はドラッグで動かせます</span>
+      </span>
+      <span class="modes" role="group" aria-label="図の種類">
+        <button data-mode="2d">2D つながり</button><button data-mode="3d">3D 近さ</button><button id="spin" hidden>回転</button>
       </span>
     </div>
     <svg id="map" role="img" aria-label="テーマのつながり"></svg>
@@ -135,7 +143,7 @@ const KIND = {
 };
 const HIDDEN_BY_DEFAULT = new Set(["method","output"]);
 const termsByName = new Map(DATA.terms.map(t => [t.name, t]));
-const state = { purpose: DATA.purposes.length ? DATA.purposes[0].name : "", kinds: new Set(), query: "", selected: null, tab: "overview" };
+const state = { mode: "2d", spin: false, yaw: 0.6, pitch: -0.35, purpose: DATA.purposes.length ? DATA.purposes[0].name : "", kinds: new Set(), query: "", selected: null, tab: "overview" };
 const view = { x: 0, y: 0, w: 1000, h: 700 };
 
 function el(tag, cls, text) {
@@ -271,6 +279,13 @@ function fitView(nodes) {
 }
 
 function renderMap() {
+  for (const b of document.querySelectorAll(".modes [data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === state.mode));
+  document.getElementById("spin").hidden = state.mode !== "3d";
+  document.getElementById("spin").setAttribute("aria-pressed", String(state.spin));
+  document.getElementById("legendText").textContent = state.mode === "3d"
+    ? "近いテーマほど近くに置いています（根拠の重なり・言葉の似かた・つながり・材料の重なり）。背景をドラッグで回転、ホイールで拡大"
+    : "大きさ = 根拠の事実の数・濃さ = 確からしさ・点の中の数字 = わかったことの数・点はドラッグで動かせます";
+  if (state.mode === "3d") { renderSpace(); return; }
   const map = document.getElementById("map");
   map.replaceChildren();
   const terms = visibleTerms();
@@ -412,6 +427,11 @@ function setupPanZoom() {
   map.addEventListener("pointermove", ev => {
     if (!drag) return;
     const rect = map.getBoundingClientRect();
+    if (state.mode === "3d") {
+      state.yaw += (ev.clientX - drag.x) * 0.008; state.pitch += (ev.clientY - drag.y) * 0.008;
+      state.pitch = Math.max(-1.5, Math.min(1.5, state.pitch));
+      drag.x = ev.clientX; drag.y = ev.clientY; renderSpace(); return;
+    }
     view.x = drag.vx - (ev.clientX - drag.x) / rect.width * view.w;
     view.y = drag.vy - (ev.clientY - drag.y) / rect.height * view.h;
     applyView();
@@ -528,6 +548,7 @@ function panelTerm(p) {
   p.append(el("h2", "", t.name));
   p.append(el("div", "meta", t.file));
   if (t.legacy) p.append(el("div", "note", "2023年のデータです。根拠は文書 ID までしかなく、原文の行はまだたどれません（根拠未確認）。"));
+  panelNear(p, t);
 
   const hk = el("h3", "", "わかったこと"); hk.append(el("span", "", `${t.known.length} 件`)); p.append(hk);
   if (!t.known.length) p.append(el("p", "empty", "まだありません。"));
@@ -648,9 +669,97 @@ function panelCrest(p) {
   p.append(el("h3", "", "花びら（確からしさの順）"), legend);
 }
 
+// ------------------------------------------------------------ 3D space
+// Coordinates come from the page data (applaud_kb/space.py): similar themes are
+// close. Here we only rotate and project them; no layout is computed.
+function spaceNodes() {
+  const sp = (DATA.space || {})[state.purpose];
+  if (!sp) return [];
+  const at = new Map(sp.names.map((n, i) => [n, sp.xyz[i]]));
+  return visibleTerms().filter(t => at.has(t.name)).map(t => ({ id: t.name, term: t, p: at.get(t.name) }));
+}
+function project(p) {
+  const R = 380, cy = Math.cos(state.yaw), sy = Math.sin(state.yaw), cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+  const x = p[0] * R, y = p[1] * R, z = p[2] * R;
+  const x1 = x * cy + z * sy, z1 = -x * sy + z * cy;
+  const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
+  const f = 900 / (900 + z2);
+  return { x: x1 * f, y: y2 * f, z: z2, f };
+}
+function renderSpace() {
+  const map = document.getElementById("map");
+  map.replaceChildren();
+  const nodes = spaceNodes();
+  for (const d of nodes) Object.assign(d, project(d.p));
+  const pos = new Map(nodes.map(d => [d.id, d]));
+  const gAxes = svg("g"), gEdges = svg("g"), gNodes = svg("g");
+  for (const [a, b] of [[[-1, 0, 0], [1, 0, 0]], [[0, -1, 0], [0, 1, 0]], [[0, 0, -1], [0, 0, 1]]]) {
+    const pa = project(a), pb = project(b);
+    gAxes.append(svg("line", { x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y, stroke: "#26313b", "stroke-width": 1 }));
+  }
+  for (const d of nodes) for (const r of d.term.relations) {
+    const o = r.target && pos.get(r.target);
+    if (!o) continue;
+    const line = svg("line", { x1: d.x, y1: d.y, x2: o.x, y2: o.y, class: "edge exact" });
+    line.style.opacity = 0.35;
+    if (state.selected && (d.id === state.selected || o.id === state.selected)) line.classList.add("hi");
+    gEdges.append(line);
+  }
+  for (const d of [...nodes].sort((a, b) => b.z - a.z)) {     // far ones first
+    const t = d.term, color = kindOf(t.kind)[1];
+    const r = nodeRadius({ term: t }) * 0.7 * d.f;
+    const g = svg("g", { class: "node", transform: `translate(${d.x},${d.y})`, tabindex: "0" });
+    if (state.selected === t.name) g.classList.add("selected");
+    g.style.opacity = Math.max(0.35, Math.min(1, 1.15 - (d.z + 300) / 900));
+    g.append(svg("circle", { r: r + 5, class: "ring" }));
+    g.append(svg("circle", { r, class: "body", fill: color, "fill-opacity": 0.18 + 0.72 * maxPoint(t) / 100, stroke: color }));
+    const label = svg("text", { y: r + 16 }); label.textContent = shortLabel(t.name); g.append(label);
+    const title = svg("title"); title.textContent = `${t.name}（${kindOf(t.kind)[0]}）`; g.append(title);
+    g.onclick = () => { state.selected = t.name; state.tab = "term"; render(); };
+    gNodes.append(g);
+  }
+  map.append(gAxes, gEdges, gNodes);
+  const key = "3d|" + state.purpose;
+  if (view.key !== key) {
+    const rect = map.getBoundingClientRect();
+    const aspect = rect.width > 0 ? rect.height / rect.width : 0.7;
+    view.aspect = aspect;
+    const w = Math.max(1300, 1300 * 0.75 / aspect);
+    Object.assign(view, { x: -w / 2, y: -w * aspect / 2, w, h: w * aspect, key });
+  }
+  applyView();
+  const stats = document.getElementById("mapStats");
+  stats.replaceChildren();
+  const s = el("span", "", "3D に置いたテーマ"); s.append(el("strong", "", nodes.length)); stats.append(s);
+}
+function spinLoop() {
+  if (!state.spin || state.mode !== "3d") return;
+  state.yaw += 0.004; renderSpace();
+  requestAnimationFrame(spinLoop);
+}
+function setupModes() {
+  for (const b of document.querySelectorAll(".modes [data-mode]"))
+    b.onclick = () => { state.mode = b.dataset.mode; view.key = null; renderMap(); };
+  document.getElementById("spin").onclick = () => { state.spin = !state.spin; renderMap(); spinLoop(); };
+}
+function panelNear(p, t) {
+  const sp = (DATA.space || {})[state.purpose];
+  const near = sp && sp.neighbours[t.name];
+  if (!near || !near.length) return;
+  p.append(el("h3", "", "近いテーマ（3D で近くにある理由）"));
+  for (const n of near) {
+    const row = el("div", "near");
+    row.append(termLink(n.term), document.createTextNode(
+      `  近さ ${n.similarity}：共有する根拠 ${n.shared} 件・言葉の似かた ${n.text}` +
+      `${n.relation ? "・つながりあり" : ""}・材料の重なり ${n.sources}`));
+    p.append(row);
+  }
+}
+
 function render() { renderMap(); renderPanel(); }
 setupControls();
 setupPanZoom();
+setupModes();
 render();
 </script>
 </body>

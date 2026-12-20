@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from applaud_kb import index, run as run_mod, view
+from applaud_kb import index, run as run_mod, space, view
 from applaud_kb.__main__ import main
 from applaud_kb.store import REPO_ROOT, HomeError, guard_writable, load
 from applaud_kb.view import OutputError, guard_output
@@ -563,6 +563,36 @@ class CodexRunTests(RunTests):
         record = run_mod.run(self.home, "praise", provider="codex", runner=runner, backend=FakeBackend(),
                              log=lambda *_: None, plan_runner=codex_login())
         self.assertEqual(record["status"], "failed")
+
+
+
+class SpaceTests(unittest.TestCase):
+    def test_sample_space_is_deterministic_and_bounded(self):
+        store = load(REPO_ROOT)
+        a, b = space.build(store), space.build(store)
+        self.assertEqual(a, b)
+        sp = a["praise"]
+        self.assertEqual(len(sp["names"]), len(sp["xyz"]))
+        for p in sp["xyz"]:
+            self.assertLessEqual(sum(x * x for x in p), 1.0001)
+
+    def test_shared_evidence_brings_themes_closer(self):
+        class K:
+            def __init__(s, ids, text): s.fact_ids, s.text = ids, text
+        class T:
+            def __init__(s, name, ids, text): s.name, s.known, s.relations = name, [K(ids, text)], []
+        facts = {f"f{i}": {"source": "s"} for i in range(6)}
+        terms = [T("a", ["f0", "f1"], "仲間と作る"), T("b", ["f0", "f1"], "仲間と作る"), T("c", ["f4", "f5"], "命令を実装")]
+        sim, _ = space.similarity(terms, facts)
+        self.assertGreater(sim[0][1], sim[0][2])
+        xyz = space.coordinates(sim)
+        d = lambda i, j: sum((xyz[i][k] - xyz[j][k]) ** 2 for k in range(3))
+        self.assertLess(d(0, 1), d(0, 2))
+
+    def test_page_has_3d_mode(self):
+        page = (Path(view.__file__).parent / "assets" / "view.html").read_text(encoding="utf-8")
+        self.assertIn('data-mode="3d"', page)
+        self.assertIn("function renderSpace", page)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ facts that failed `kb check` are shown with their problems, never hidden.
 import json
 from pathlib import Path
 
+from . import space as space_mod
 from .store import DATA_DIR, REPO_ROOT
 
 TEMPLATE = Path(__file__).resolve().parent / "assets" / "view.html"
@@ -104,6 +105,7 @@ def build_data(store):
         "facts": facts,
         "sources": sources,
         "issues": [vars(i) for i in store.issues],
+        "space": space_mod.build(store),
         "summary": {
             "terms": len(store.terms), "known": len(known),
             "traced": sum(k.traced for k in known), "facts": len(store.facts),
