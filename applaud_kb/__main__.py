@@ -2,6 +2,7 @@
 
     python3 -m applaud_kb check [--home DIR] [--json]
     python3 -m applaud_kb index [--home DIR] [--stdout] [--allow-repo-home]
+    python3 -m applaud_kb view  [--home DIR] [--output FILE]
 
 DIR defaults to $APPLAUD_HOME, then ~/applaud-home.
 """
@@ -9,10 +10,13 @@ DIR defaults to $APPLAUD_HOME, then ~/applaud-home.
 import argparse
 from collections import Counter
 import json
+from pathlib import Path
 import sys
 
 from . import index as index_mod
+from . import view as view_mod
 from .store import HomeError, guard_writable, load, resolve_home
+from .view import OutputError, guard_output
 
 
 def _summary(store):
@@ -80,6 +84,23 @@ def cmd_index(args):
     return 0
 
 
+def cmd_view(args):
+    home = resolve_home(args.home)
+    store = load(home)
+    output = Path(args.output).expanduser() if args.output else home / "applaud.html"
+    try:
+        guard_output(output, args.allow_repo_home)
+    except OutputError as e:
+        print(f"ERROR   {e}", file=sys.stderr)
+        return 2
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(view_mod.render(store), encoding="utf-8")
+    print(f"wrote {output.resolve()}")
+    print(f"terms {len(store.terms)}, facts {len(store.facts)}, "
+          f"errors {len(store.errors)}, warnings {len(store.warnings)} (shown in the page)")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="kb", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -94,6 +115,12 @@ def main(argv=None):
     idx.add_argument("--allow-repo-home", action="store_true",
                      help="allow writing inside the repository (sample data only)")
     idx.set_defaults(func=cmd_index)
+    vw = sub.add_parser("view", help="write the visualizer HTML (default $APPLAUD_HOME/applaud.html)")
+    vw.add_argument("--home")
+    vw.add_argument("--output", help="HTML path; inside the repository only under build/")
+    vw.add_argument("--allow-repo-home", action="store_true",
+                    help="allow writing anywhere inside the repository (sample data only)")
+    vw.set_defaults(func=cmd_view)
     args = parser.parse_args(argv)
     return args.func(args)
 

@@ -84,6 +84,8 @@ tools/kb check --home .          # check the bundled 2023 sample (read-only)
 tools/kb index --home . --stdout # print the index the agent will read first
 tools/kb check                   # check your own data in $APPLAUD_HOME (default ~/applaud-home)
 tools/kb index                   # write $APPLAUD_HOME/applaud_data/INDEX.md
+tools/kb view                    # write $APPLAUD_HOME/applaud.html (the visualizer)
+tools/kb view --home . --output build/applaud/view.html  # visualize the 2023 sample
 ```
 
 Operational data (your text files, facts and reflections) lives in

@@ -8,9 +8,10 @@ import shutil
 import tempfile
 import unittest
 
-from applaud_kb import index
+from applaud_kb import index, view
 from applaud_kb.__main__ import main
 from applaud_kb.store import REPO_ROOT, HomeError, guard_writable, load
+from applaud_kb.view import OutputError, guard_output
 
 SOURCE = "\n".join([
     "2025-03-14T10:22 kanetugu2018: 最小ケース作ったので置いておきます",
@@ -260,6 +261,82 @@ class GuardTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()):
             self.assertEqual(main(["index", "--home", str(REPO_ROOT)]), 2)
         self.assertFalse((REPO_ROOT / "applaud_data" / "INDEX.md").exists())
+
+
+class ViewTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Home()
+        self.home.fact("f1", [2, 2], "再現できました", speaker="hanako", kind="reaction")
+        self.home.fact("bad", [1, 1], "書かれていない言葉")
+        self.home.term("sharing", [known("k1", 40, ["f1"])],
+                       Relations=[{"Term": "SHARING2", "RelationReason": "case"},
+                                  {"Term": "nowhere", "RelationReason": "missing"}])
+        self.home.term("sharing2", [{"KnownInfo": "legacy text", "Point": 80, "DocumentIDs": ["chat"]}])
+
+    def tearDown(self):
+        self.home.cleanup()
+
+    def data(self):
+        return view.build_data(load(self.home.dir))
+
+    def test_traced_and_untraced_known(self):
+        terms = {t["name"]: t for t in self.data()["terms"]}
+        self.assertTrue(terms["sharing"]["known"][0]["traced"])
+        self.assertFalse(terms["sharing2"]["known"][0]["traced"])
+
+    def test_fact_context_and_problems(self):
+        facts = self.data()["facts"]
+        self.assertEqual(facts["f1"]["status"], "ok")
+        self.assertEqual(facts["f1"]["context"]["start"], 1)
+        self.assertEqual(len(facts["f1"]["context"]["lines"]), 4)
+        self.assertEqual(facts["bad"]["status"], "error")
+        self.assertTrue(any("quote" in p["message"] for p in facts["bad"]["problems"]))
+
+    def test_relation_matches(self):
+        relations = {r["term"]: r for t in self.data()["terms"] for r in t["relations"]}
+        self.assertEqual(relations["SHARING2"]["match"], "case")
+        self.assertEqual(relations["SHARING2"]["target"], "sharing2")
+        self.assertEqual(relations["nowhere"]["match"], "missing")
+        self.assertIsNone(relations["nowhere"]["target"])
+
+    def test_render_embeds_safe_json(self):
+        self.home.source("tricky", "</script><b>&</b>\n", {"author": "kanetugu2018"})
+        self.home.fact("t1", [1, 1], "</script>", source="tricky")
+        html = view.render(load(self.home.dir))
+        start = html.index('id="applaud-data">') + len('id="applaud-data">')
+        payload = html[start:html.index("</script>", start)]
+        self.assertNotIn("<", payload)
+        data = json.loads(payload)
+        self.assertEqual(data["facts"]["t1"]["quote"], "</script>")
+        self.assertNotIn("__APPLAUD_VIEW_DATA__", html)
+
+    def test_render_is_deterministic(self):
+        self.assertEqual(view.render(load(self.home.dir)), view.render(load(self.home.dir)))
+
+    def test_2023_sample_renders(self):
+        data = view.build_data(load(REPO_ROOT))
+        self.assertEqual(data["summary"]["terms"], 8)
+        self.assertEqual(data["summary"]["traced"], 0)
+        self.assertEqual(data["summary"]["errors"], 0)
+
+    def test_output_guard(self):
+        with self.assertRaises(OutputError):
+            guard_output(REPO_ROOT / "applaud.html")
+        with self.assertRaises(OutputError):
+            guard_output(REPO_ROOT / "applaud_data" / "view.html")
+        guard_output(REPO_ROOT / "build" / "applaud" / "view.html")
+        guard_output(self.home.dir / "applaud.html")
+
+    def test_cli_view_writes_default_path(self):
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["view", "--home", str(self.home.dir)]), 0)
+        self.assertTrue((self.home.dir / "applaud.html").is_file())
+
+    def test_cli_view_refuses_repo_path(self):
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["view", "--home", str(self.home.dir),
+                                   "--output", str(REPO_ROOT / "applaud.html")]), 2)
+        self.assertFalse((REPO_ROOT / "applaud.html").exists())
 
 
 if __name__ == "__main__":
