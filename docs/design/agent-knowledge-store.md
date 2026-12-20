@@ -71,11 +71,11 @@ inputs:
   - id: team-chat
     kind: chat-log
     format: slack-export     # 変換器の名前（8章の1で決める）
-    path: ~/applaud-private/slack-export/
+    path: $APPLAUD_HOME/raw/slack-export/
     split: channel-month     # 場所ごと・月ごとに分ける
   - id: diary
     kind: diary
-    path: ~/applaud-private/diary/   # 1日1ファイル（YYYY-MM-DD.md）
+    path: $APPLAUD_HOME/raw/diary/   # 1日1ファイル（YYYY-MM-DD.md）
     author: kanetugu2018
 ```
 
@@ -127,9 +127,17 @@ output: {kind: map}
 
 ### 2.1 置き場所（2023年の配置を引き継ぐ）
 
+**運用のデータは、ローカルに置いてコミットしない（2026-12-20 森さん決定）。** 会話ログや日記と、そこから作った事実や考察は、リポジトリの外に置きます。
+
+- 置き場所は `APPLAUD_HOME` で決める。既定は `~/applaud-home/`。リポジトリの中には置かない。
+- リポジトリに入れるのは、道具、手順書、目的の YAML の見本、それに試験用の見本データだけ。2023年の `applaud_data/`（記事2本と考察）は、試験用の見本として残す。
+- 道具は、`APPLAUD_HOME` がリポジトリの中を指していたら、エラーで止まる（うっかりコミットするのを防ぐ）。
+- バックアップは、git の代わりにふつうのファイルのコピーで行う（Time Machine など）。
+
 ```
+$APPLAUD_HOME/                … 既定 ~/applaud-home/。コミットしない
 inputs.yaml                   … 入口1（新規）
-purposes/<name>.yaml          … 入口2（新規）
+purposes/<name>.yaml          … 入口2（新規。見本はリポジトリの purposes/ にも置く）
 applaud_data/
   state/<purpose>.json        … 目的ごとに「どのデータまで振り返ったか」（新規。3.1）
   documents/
@@ -368,5 +376,6 @@ KnownInfo に足す項目:
 
 1. どのツールの会話ログか（Slack / Discord / Teams / メールなど）と、その書き出しの形。
 2. 根拠10か所を選ぶのを、森さんにお願いしてよいか。
-3. `applaud_data/` を git に入れるか。会話ログには本人以外の発言や社内の話が入り、日記はとても私的なので、公開リポジトリには入れず、手元だけに置く案が強い。会話ログを Claude Code / Codex に読ませると、その内容は Anthropic / OpenAI に送られる。その範囲でよいかも、ここで決める。
+3. ~~`applaud_data/` を git に入れるか~~ → **ローカルに置いてコミットしない**（2026-12-20 決定。2.1）。
+   - 残っていること: 会話ログや日記を Claude Code / Codex に読ませると、読んだ部分は Anthropic / OpenAI に送られる。どのデータまで読ませてよいか（例: 社内の会話ログは Claude Code だけ、など）は、会話ログを入れる段階で決める。
 4. 今の PR の扱い。案は、実アカウントで1回確かめてから「橋渡し」としてマージし、この設計は別のブランチで進めること。
