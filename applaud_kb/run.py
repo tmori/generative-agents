@@ -209,12 +209,20 @@ def parse_codex_events(stdout):
     return {"num_turns": turns, "usage": usage, "is_error": failed, "result": last}
 
 
-def build_prompt(run_id, purpose_name, purpose_text):
+MODES = ("read", "consolidate")
+
+
+def build_prompt(run_id, purpose_name, purpose_text, mode="read"):
+    task = ("Follow AGENTS.md in this directory for one reflection pass."
+            if mode == "read" else
+            "Follow the section 'Consolidation pass' of AGENTS.md in this directory: "
+            "do not read new material; reorganise and re-judge what the store already holds.")
     return (
         f"Run ID: {run_id}\n"
+        f"Mode: {mode}\n"
         f"Purpose file: purposes/{purpose_name}.yaml\n"
         f"Check command (run it exactly like this): {KB} check\n\n"
-        "Follow AGENTS.md in this directory for one reflection pass. The purpose is:\n\n"
+        f"{task} The purpose is:\n\n"
         f"```yaml\n{purpose_text}```\n"
     )
 
@@ -231,7 +239,8 @@ def _summary(store):
 
 
 def run(home, purpose, provider="claude-code", max_turns=None, timeout=DEFAULT_TIMEOUT,
-        dry_run=False, runner=subprocess.run, backend=None, log=print, plan_runner=subprocess.run):
+        dry_run=False, runner=subprocess.run, backend=None, log=print, plan_runner=subprocess.run,
+        mode="read"):
     home = Path(home).resolve()
     guard_writable(home)
     if provider not in ("claude-code", "codex"):
@@ -248,11 +257,18 @@ def run(home, purpose, provider="claude-code", max_turns=None, timeout=DEFAULT_T
 
     run_id = _run_id()
     run_dir = store.data / "runs" / run_id
+    suffix = 1
+    while run_dir.exists():                       # two runs in the same second
+        suffix += 1
+        run_dir = store.data / "runs" / f"{run_id}-{suffix}"
+    run_id = run_dir.name
     run_dir.mkdir(parents=True)
     (store.data / "INDEX.md").write_text(index_mod.build(store), encoding="utf-8")
     for name in ("AGENTS.md", "CLAUDE.md"):
         shutil.copyfile(PROCEDURE, home / name)
-    prompt = build_prompt(run_id, purpose, purpose_text)
+    if mode not in MODES:
+        raise RunError(f"unknown mode {mode}; use {' or '.join(MODES)}")
+    prompt = build_prompt(run_id, purpose, purpose_text, mode)
     if provider == "codex":
         command = codex_command(home, prompt)
         shown = command[:-1] + ["<prompt>"]
@@ -261,7 +277,7 @@ def run(home, purpose, provider="claude-code", max_turns=None, timeout=DEFAULT_T
         shown = command[:2] + ["<prompt>"] + command[3:]
     snapshot = _snapshot(store, purpose)
     before = _summary(store)
-    record = {"run": run_id, "provider": provider, "purpose": purpose, "max_turns": turns,
+    record = {"run": run_id, "provider": provider, "purpose": purpose, "mode": mode, "max_turns": turns,
               "command": shown, "before": before,
               "unread_at_start": snapshot}
     (run_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
@@ -313,12 +329,13 @@ def run(home, purpose, provider="claude-code", max_turns=None, timeout=DEFAULT_T
     record["issues"] = [vars(i) for i in after_store.issues]
     ok = result.returncode == 0 and not agent.get("is_error") and not after_store.errors
     record["status"] = "ok" if ok else "failed"
-    if ok:
+    if ok and mode == "read":
         state_path = store.data / "state" / f"{purpose}.json"
         state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {"sources": {}}
         for source_id, lines in snapshot.items():
             state["sources"][source_id] = {"lines_read": lines}
         state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if ok:
         refreshed = load(home)
         (store.data / "INDEX.md").write_text(index_mod.build(refreshed), encoding="utf-8")
     (run_dir / "run.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")

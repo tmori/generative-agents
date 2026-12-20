@@ -121,7 +121,8 @@ def cmd_run(args):
     home = resolve_home(args.home)
     try:
         record = run_mod.run(home, args.purpose, provider=args.provider,
-                             max_turns=args.max_turns, timeout=args.timeout, dry_run=args.dry_run)
+                             max_turns=args.max_turns, timeout=args.timeout, dry_run=args.dry_run,
+                             mode=args.mode)
     except (HomeError, run_mod.RunError) as e:
         print(f"ERROR   {e}", file=sys.stderr)
         return 2
@@ -169,6 +170,8 @@ def main(argv=None):
     rn.add_argument("--max-turns", type=int)
     rn.add_argument("--timeout", type=int, default=run_mod.DEFAULT_TIMEOUT)
     rn.add_argument("--dry-run", action="store_true", help="prepare the run without calling the AI")
+    rn.add_argument("--mode", default="read", choices=["read", "consolidate"],
+                    help="read: new material; consolidate: merge and re-judge what is stored")
     rn.set_defaults(func=cmd_run)
     args = parser.parse_args(argv)
     return args.func(args)

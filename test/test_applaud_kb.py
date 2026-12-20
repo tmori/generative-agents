@@ -480,6 +480,18 @@ class RunTests(unittest.TestCase):
                                          "CODEX_API_KEY": "k", "CODEX_HOME": "/c"})
         self.assertEqual(env, {"PATH": "/bin", "HOME": "/h", "CODEX_HOME": "/c"})
 
+    def test_consolidate_keeps_unread_state(self):
+        runner, calls = self.agent()
+        record = run_mod.run(self.home, "praise", runner=runner, backend=FakeBackend(), log=lambda *_: None,
+                             plan_runner=plan_status(), mode="consolidate")
+        self.assertEqual(record["status"], "ok")
+        self.assertEqual(record["mode"], "consolidate")
+        self.assertFalse((self.home / "applaud_data" / "state" / "praise.json").exists())
+        prompt = calls[0][0][calls[0][0].index("--print") + 1]
+        self.assertIn("Consolidation pass", prompt)
+        with self.assertRaises(run_mod.RunError):
+            run_mod.run(self.home, "praise", backend=FakeBackend(), mode="rewrite", dry_run=True)
+
     def test_dry_run_calls_nothing(self):
         runner, calls = self.agent()
         record = run_mod.run(self.home, "praise", dry_run=True, runner=runner, backend=FakeBackend())

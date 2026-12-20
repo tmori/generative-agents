@@ -116,6 +116,33 @@ Keep the 2023 shape (`name` and `contents`). Example:
 - If two Terms say the same thing, note it in `notes.md`; merging is done in a
   separate consolidation pass.
 
+## Consolidation pass (`Mode: consolidate`)
+
+No new material is read in this mode. Work only with the facts and Terms that
+exist. Write `plan.md`, `notes.md` and `answer.md` as in a normal pass.
+
+1. Read `INDEX.md` and every Term of the purpose. List Terms that say the same
+   thing, Terms that are too vague, and KnownInfos whose Point no longer fits
+   the table below.
+2. **Merge** duplicates: choose the clearest Term as the target (lower_snake_case,
+   fix misspelt names). Move the other Term's KnownInfos into it **keeping their
+   IDs, FactIDs and History**; merge two KnownInfos into one only when they say
+   the same thing, and then keep the lower ID and append the other's text to
+   `History` with `"Reason": "merged from <ID>"`. Add to the target
+   `"Merged": [{"Term": "<old name>", "Run": "<run id>", "Reason": "…"}]`, then
+   delete the old Term file. Repoint every Relation that named the old Term.
+3. **Re-judge**: rewrite KnownInfos that the accumulated facts now support
+   better (record the old text in `History`); re-set every Point by the table;
+   move UnknownInfo that the facts now answer to `ResolvedUnknowns`; add
+   Relations between Terms that the facts connect, each with a reason and
+   FactIDs.
+4. You may add facts only by re-reading lines of sources already listed in
+   `document.list`, when a quotation is needed to support a merge.
+5. Run the check command until it reports `errors 0`.
+6. Write `answer.md` afresh from the whole store, not as a diff of the last one.
+7. In `notes.md`, list every merge (old → new), every Point change with its
+   reason, and every Term you considered merging but kept apart.
+
 ## Point (confidence, 0–100)
 
 | Point | Evidence |
