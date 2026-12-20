@@ -119,6 +119,7 @@ ul.plain li { border-bottom:1px solid var(--line); padding:7px 0; font-size:12.5
       <button role="tab" data-tab="unknown">わからないこと</button>
       <button role="tab" data-tab="issues">確認の結果</button>
       <button role="tab" data-tab="term">テーマ</button>
+      <button role="tab" data-tab="crest">紋章</button>
     </div>
     <div class="body" id="panel"></div>
   </section>
@@ -354,7 +355,7 @@ function renderPanel() {
   for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.tab === state.tab));
   const panel = document.getElementById("panel");
   panel.replaceChildren();
-  ({ overview: panelOverview, unknown: panelUnknown, issues: panelIssues, term: panelTerm })[state.tab](panel);
+  ({ overview: panelOverview, unknown: panelUnknown, issues: panelIssues, term: panelTerm, crest: panelCrest })[state.tab](panel);
   panel.scrollTop = 0;
 }
 
@@ -501,6 +502,80 @@ function panelTerm(p) {
     for (const o of back) { const li = el("li"); li.append(termLink(o.name)); ub.append(li); }
     p.append(ub);
   }
+}
+
+// ------------------------------------------------------------ crest
+// A deterministic picture of the "trait" themes: no AI, same data -> same picture.
+function nameHue(name) {            // stable per theme, so adding themes does not repaint others
+  let h = 2166136261;
+  for (const ch of name) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  return h % 360;
+}
+function crestPetals() {
+  return DATA.terms
+    .filter(t => t.purpose === state.purpose && t.kind === "trait" && traced(t))
+    .map(t => {
+      const ids = [...new Set(t.known.flatMap(k => k.factIds))].filter(id => DATA.facts[id]);
+      const facts = ids.map(id => DATA.facts[id]);
+      return { name: t.name, point: maxPoint(t), facts: facts.length,
+               sources: [...new Set(facts.map(f => f.source))].sort(),
+               reaction: facts.some(f => f.kind === "reaction"), hue: nameHue(t.name) };
+    })
+    .sort((a, b) => a.name < b.name ? -1 : 1);
+}
+function panelCrest(p) {
+  p.append(el("h2", "", "紋章"));
+  const petals = crestPetals();
+  if (!petals.length) { p.append(el("p", "meta", "根拠のある「個性」のテーマがまだありません。")); return; }
+  const size = 380, c = size / 2;
+  const box = svg("svg", { viewBox: `0 0 ${size} ${size}`, width: "100%", role: "img", "aria-label": "個性の紋章" });
+  const sources = [...new Set(petals.flatMap(x => x.sources))].sort();
+  sources.forEach((sid, i) => {                       // one ring per kind of material
+    const ring = svg("circle", { cx: c, cy: c, r: 172 - i * 5, fill: "none", stroke: "#3a4652", "stroke-width": 2 });
+    ring.append(svg("title")); ring.lastChild.textContent = `材料: ${sid}`;
+    box.append(ring);
+  });
+  const n = petals.length;
+  petals.forEach((x, i) => {
+    const ang = (i / n) * 2 * Math.PI - Math.PI / 2;
+    const len = 30 + 1.3 * x.point;                   // length = confidence
+    const wid = Math.min(Math.PI / n * 0.9, 0.12 + 0.05 * Math.sqrt(x.facts)); // width = amount of evidence
+    const tip = [c + len * Math.cos(ang), c + len * Math.sin(ang)];
+    const ctl = (a) => [c + len * 0.75 * Math.cos(a), c + len * 0.75 * Math.sin(a)];
+    const l = ctl(ang - wid * 2.2), r = ctl(ang + wid * 2.2);
+    const color = `hsl(${x.hue} 65% 62%)`;
+    const path = svg("path", {
+      d: `M${c},${c} Q${l[0]},${l[1]} ${tip[0]},${tip[1]} Q${r[0]},${r[1]} ${c},${c}Z`,
+      fill: color, "fill-opacity": x.reaction ? 0.85 : 0.3, stroke: color, "stroke-width": 2, cursor: "pointer" });
+    path.append(svg("title"));
+    path.lastChild.textContent = `${x.name}\n確からしさ ${x.point}・事実 ${x.facts} 件・材料 ${x.sources.length} 種` +
+      (x.reaction ? "・まわりの反応あり" : "");
+    path.onclick = () => { state.selected = x.name; state.tab = "term"; render(); };
+    box.append(path);
+  });
+  const total = new Set(petals.flatMap(x => DATA.terms.find(t => t.name === x.name).known.flatMap(k => k.factIds))).size;
+  box.append(svg("circle", { cx: c, cy: c, r: 20, fill: "#11161b", stroke: "#cfd8e0", "stroke-width": 1.5 }));
+  const label = svg("text", { x: c, y: c + 5, "text-anchor": "middle", fill: "#e8eef3", "font-size": 14 });
+  label.textContent = total; box.append(label);
+  p.append(box);
+  const ul = el("ul", "plain");
+  for (const line of [
+    "花びら1枚が「個性」のテーマ1つです。押すと中身が出ます。",
+    "長さは確からしさ、太さは根拠の事実の数です。色はテーマの名前で決まり、テーマが増えても変わりません。",
+    "塗りつぶしは、まわりの反応まで根拠がある花びら、薄い色は本人の言動だけの花びらです。",
+    `外側の輪は材料の種類です（${sources.length} 種: ${sources.join("、")}）。中心の数は、根拠の事実の数です。`,
+    "AI は使っていません。同じデータからは、いつも同じ紋章ができます。",
+  ]) ul.append(el("li", "", line));
+  p.append(ul);
+  const legend = el("ul", "plain");
+  for (const x of [...petals].sort((a, b) => b.point - a.point)) {
+    const li = el("li");
+    const sw = el("span", "", "●"); sw.style.color = `hsl(${x.hue} 65% 62%)`;
+    li.append(sw, document.createTextNode(" "), termLink(x.name),
+              document.createTextNode(`  ${x.point}・事実 ${x.facts}・材料 ${x.sources.length}${x.reaction ? "・反応あり" : ""}`));
+    legend.append(li);
+  }
+  p.append(el("h3", "", "花びら（確からしさの順）"), legend);
 }
 
 function render() { renderMap(); renderPanel(); }

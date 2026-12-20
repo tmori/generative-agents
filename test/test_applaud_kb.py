@@ -280,6 +280,12 @@ class ViewTests(unittest.TestCase):
     def data(self):
         return view.build_data(load(self.home.dir))
 
+    def test_page_has_crest_tab(self):
+        page = (Path(view.__file__).parent / "assets" / "view.html").read_text(encoding="utf-8")
+        self.assertIn('data-tab="crest"', page)
+        self.assertIn("function panelCrest", page)
+        self.assertNotIn("Math.random", page)   # the crest must be deterministic
+
     def test_traced_and_untraced_known(self):
         terms = {t["name"]: t for t in self.data()["terms"]}
         self.assertTrue(terms["sharing"]["known"][0]["traced"])
