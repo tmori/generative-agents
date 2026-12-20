@@ -1,8 +1,12 @@
-"""kb: check and index an Applaud home. No AI is called.
+"""kb: set up, check, index, view and reflect on an Applaud home.
 
+    python3 -m applaud_kb init  [--home DIR] [--sample]
     python3 -m applaud_kb check [--home DIR] [--json]
     python3 -m applaud_kb index [--home DIR] [--stdout] [--allow-repo-home]
     python3 -m applaud_kb view  [--home DIR] [--output FILE]
+    python3 -m applaud_kb run   PURPOSE [--home DIR] [--provider claude-code] [--dry-run]
+
+Only `run` calls an AI (the subscription CLI); everything else is local.
 
 DIR defaults to $APPLAUD_HOME, then ~/applaud-home.
 """
@@ -14,6 +18,7 @@ from pathlib import Path
 import sys
 
 from . import index as index_mod
+from . import run as run_mod
 from . import view as view_mod
 from .store import HomeError, guard_writable, load, resolve_home
 from .view import OutputError, guard_output
@@ -101,6 +106,38 @@ def cmd_view(args):
     return 0
 
 
+def cmd_init(args):
+    home = resolve_home(args.home)
+    try:
+        run_mod.init_home(home, sample=args.sample)
+    except (HomeError, run_mod.RunError) as e:
+        print(f"ERROR   {e}", file=sys.stderr)
+        return 2
+    print(f"created {home}" + (" with the 2023 sample" if args.sample else ""))
+    return 0
+
+
+def cmd_run(args):
+    home = resolve_home(args.home)
+    try:
+        record = run_mod.run(home, args.purpose, provider=args.provider,
+                             max_turns=args.max_turns, timeout=args.timeout, dry_run=args.dry_run)
+    except (HomeError, run_mod.RunError) as e:
+        print(f"ERROR   {e}", file=sys.stderr)
+        return 2
+    except Exception as e:  # subscription check and CLI errors from agent_backend
+        print(f"ERROR   {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    print(f"run {record['run']}: {record['status']}")
+    if record.get("after"):
+        b, a = record["before"], record["after"]
+        print(f"facts {b['facts']} -> {a['facts']}, traced KnownInfos {b['traced']} -> {a['traced']}, "
+              f"terms {b['terms']} -> {a['terms']}, errors {a['errors']}, warnings {a['warnings']}")
+        agent = record.get("agent") or {}
+        print(f"turns {agent.get('num_turns')}, seconds {record.get('seconds')}, usage {agent.get('usage')}")
+    return 0 if record["status"] in ("ok", "dry-run") else 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="kb", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -121,6 +158,18 @@ def main(argv=None):
     vw.add_argument("--allow-repo-home", action="store_true",
                     help="allow writing anywhere inside the repository (sample data only)")
     vw.set_defaults(func=cmd_view)
+    ini = sub.add_parser("init", help="create an empty home (outside the repository)")
+    ini.add_argument("--home")
+    ini.add_argument("--sample", action="store_true", help="copy the 2023 articles and reflections")
+    ini.set_defaults(func=cmd_init)
+    rn = sub.add_parser("run", help="run one reflection pass with a subscription CLI")
+    rn.add_argument("purpose", help="purpose name (purposes/<name>.yaml in the home)")
+    rn.add_argument("--home")
+    rn.add_argument("--provider", default="claude-code", choices=["claude-code"])
+    rn.add_argument("--max-turns", type=int)
+    rn.add_argument("--timeout", type=int, default=run_mod.DEFAULT_TIMEOUT)
+    rn.add_argument("--dry-run", action="store_true", help="prepare the run without calling the AI")
+    rn.set_defaults(func=cmd_run)
     args = parser.parse_args(argv)
     return args.func(args)
 

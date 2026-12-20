@@ -5,10 +5,11 @@ import json
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 
-from applaud_kb import index, view
+from applaud_kb import index, run as run_mod, view
 from applaud_kb.__main__ import main
 from applaud_kb.store import REPO_ROOT, HomeError, guard_writable, load
 from applaud_kb.view import OutputError, guard_output
@@ -337,6 +338,120 @@ class ViewTests(unittest.TestCase):
             self.assertEqual(main(["view", "--home", str(self.home.dir),
                                    "--output", str(REPO_ROOT / "applaud.html")]), 2)
         self.assertFalse((REPO_ROOT / "applaud.html").exists())
+
+
+class FakeBackend:
+    def __init__(self, logged_in=True):
+        self.logged_in = logged_in
+        self.checked = []
+
+    def _check_subscription(self, provider, directory):
+        self.checked.append(provider)
+        if not self.logged_in:
+            raise RuntimeError("requires a subscription-account login; no inference was requested")
+
+    def _subscription_environment(self):
+        return {"PATH": "/usr/bin"}
+
+
+class RunTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="applaud-run-"))
+        self.home = self.root / "home"
+        run_mod.init_home(self.home, sample=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def agent(self, quote="地道にコツコツやっていればいつか実現できるはずですよ〜．", fail=False):
+        calls = []
+
+        def runner(command, cwd, env, **kwargs):
+            calls.append((command, cwd, env))
+            data = Path(cwd) / "applaud_data"
+            (data / "facts" / "f0001.json").write_text(json.dumps({
+                "id": "f0001", "source": "chap02", "lines": [37, 37], "quote": quote,
+                "speaker": "kanetugu2018", "kind": "self", "claim": "c", "run": "r"},
+                ensure_ascii=False), encoding="utf-8")
+            (data / "reflections_data" / "data_model" / "steady.json").write_text(json.dumps({
+                "name": "steady", "contents": {"Term": "steady", "Kind": "trait", "Purpose": "praise",
+                "KnownInfos": [{"ID": "k0001", "KnownInfo": "x", "Point": 30,
+                                "DocumentIDs": ["chap02"], "FactIDs": ["f0001"]}],
+                "UnknownInfo": [], "Relations": []}}, ensure_ascii=False), encoding="utf-8")
+            out = {"subtype": "success", "is_error": fail, "num_turns": 7, "duration_ms": 1000,
+                   "usage": {"input_tokens": 10, "output_tokens": 5}}
+            return subprocess.CompletedProcess(command, 0, json.dumps(out), "")
+        return runner, calls
+
+    def test_init_refuses_repository_and_existing_data(self):
+        with self.assertRaises(HomeError):
+            run_mod.init_home(REPO_ROOT / "tmp-home")
+        with self.assertRaises(run_mod.RunError):
+            run_mod.init_home(self.home, sample=True)
+
+    def test_sample_home_checks_clean(self):
+        store = load(self.home)
+        self.assertEqual(codes(store), [])
+        self.assertEqual(len(store.terms), 8)
+        self.assertEqual(store.sources["chap01"].metadata["author"], "kanetugu2018")
+
+    def test_successful_run_updates_state_and_index(self):
+        runner, calls = self.agent()
+        backend = FakeBackend()
+        record = run_mod.run(self.home, "praise", runner=runner, backend=backend, log=lambda *_: None)
+        self.assertEqual(record["status"], "ok")
+        self.assertEqual(backend.checked, ["claude-code"])
+        self.assertEqual(record["after"]["facts"], 1)
+        self.assertEqual(record["after"]["traced"], 1)
+        self.assertEqual(record["agent"]["num_turns"], 7)
+        state = json.loads((self.home / "applaud_data" / "state" / "praise.json").read_text())
+        self.assertEqual(state["sources"]["chap02"]["lines_read"], 219)
+        self.assertIn("### Unread\n- (none)", (self.home / "applaud_data" / "INDEX.md").read_text())
+        self.assertTrue((self.home / "AGENTS.md").is_file() and (self.home / "CLAUDE.md").is_file())
+        command, cwd, env = calls[0]
+        self.assertEqual(Path(cwd), self.home.resolve())
+        self.assertEqual(env["APPLAUD_HOME"], str(self.home.resolve()))
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+
+    def test_command_is_restricted(self):
+        command = run_mod.claude_command("p", 10)
+        self.assertIn("--restricted", command)
+        self.assertEqual(command[command.index("--permission-mode") + 1], "dontAsk")
+        self.assertIn(f"Bash({run_mod.KB} check)", command)
+        self.assertNotIn("Bash", command[command.index("--allowedTools") + 1:command.index("--permission-mode")][:-1])
+        self.assertIn('{"mcpServers":{}}', command)
+
+    def test_bad_fact_fails_the_run_and_keeps_state(self):
+        runner, _ = self.agent(quote="原文にない言葉")
+        record = run_mod.run(self.home, "praise", runner=runner, backend=FakeBackend(), log=lambda *_: None)
+        self.assertEqual(record["status"], "failed")
+        self.assertFalse((self.home / "applaud_data" / "state" / "praise.json").exists())
+        self.assertTrue(any(i["code"] == "quote-not-found" for i in record["issues"]))
+
+    def test_agent_error_fails_the_run(self):
+        runner, _ = self.agent(fail=True)
+        record = run_mod.run(self.home, "praise", runner=runner, backend=FakeBackend(), log=lambda *_: None)
+        self.assertEqual(record["status"], "failed")
+
+    def test_no_subscription_means_no_request(self):
+        runner, calls = self.agent()
+        with self.assertRaises(RuntimeError):
+            run_mod.run(self.home, "praise", runner=runner, backend=FakeBackend(logged_in=False),
+                        log=lambda *_: None)
+        self.assertEqual(calls, [])
+
+    def test_dry_run_calls_nothing(self):
+        runner, calls = self.agent()
+        record = run_mod.run(self.home, "praise", dry_run=True, runner=runner, backend=FakeBackend())
+        self.assertEqual(record["status"], "dry-run")
+        self.assertEqual(calls, [])
+
+    def test_refuses_store_with_errors_and_other_providers(self):
+        with self.assertRaises(run_mod.RunError):
+            run_mod.run(self.home, "praise", provider="codex", backend=FakeBackend())
+        (self.home / "applaud_data" / "facts" / "bad.json").write_text("{", encoding="utf-8")
+        with self.assertRaises(run_mod.RunError):
+            run_mod.run(self.home, "praise", backend=FakeBackend())
 
 
 if __name__ == "__main__":
