@@ -38,6 +38,14 @@ main { display:grid; grid-template-columns:minmax(0,1fr) minmax(340px,420px); ga
 .modes { display:inline-flex; gap:6px; margin-left:8px; }
 .modes button { background:#1b232b; color:#c9d3da; border:1px solid #33404c; border-radius:6px; padding:3px 10px; font-size:12px; cursor:pointer; }
 .modes button[aria-pressed="true"] { background:#2b3a46; color:#fff; border-color:#6ddac5; }
+.persona-card { border:1px solid #2a3540; border-radius:8px; padding:10px 12px; margin:8px 0; background:#141b21; }
+.persona-card .one { font-size:17px; font-weight:600; color:#eef3f6; }
+.persona-card .one.missing { color:#8a96a0; font-weight:400; font-size:14px; }
+.persona-card .sub { color:#8a96a0; font-size:12px; margin-top:4px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.persona-card .bar { height:4px; background:#24303a; border-radius:2px; margin-top:6px; }
+.persona-card .bar i { display:block; height:4px; border-radius:2px; background:#6ddac5; }
+.answer h3 { margin-top:14px; }
+.answer .refs { color:#6f7c86; font-size:11px; }
 .near { margin:4px 0; color:#aeb9c2; font-size:13px; }
 .edge { stroke:#8f7db2; stroke-width:1.4; opacity:.55; fill:none; }
 .edge.case { stroke:var(--warn); stroke-dasharray:3 4; }
@@ -124,6 +132,7 @@ ul.plain li { border-bottom:1px solid var(--line); padding:7px 0; font-size:12.5
   </section>
   <section class="panel" aria-label="詳細">
     <div class="tabs" role="tablist">
+      <button role="tab" data-tab="persona">個性</button>
       <button role="tab" data-tab="overview">見方と概要</button>
       <button role="tab" data-tab="unknown">わからないこと</button>
       <button role="tab" data-tab="issues">確認の結果</button>
@@ -143,7 +152,7 @@ const KIND = {
 };
 const HIDDEN_BY_DEFAULT = new Set(["method","output"]);
 const termsByName = new Map(DATA.terms.map(t => [t.name, t]));
-const state = { mode: "2d", spin: false, yaw: 0.6, pitch: -0.35, purpose: DATA.purposes.length ? DATA.purposes[0].name : "", kinds: new Set(), query: "", selected: null, tab: "overview" };
+const state = { mode: "2d", spin: false, yaw: 0.6, pitch: -0.35, purpose: DATA.purposes.length ? DATA.purposes[0].name : "", kinds: new Set(), query: "", selected: null, tab: "persona" };
 const view = { x: 0, y: 0, w: 1000, h: 700 };
 
 function el(tag, cls, text) {
@@ -157,6 +166,7 @@ function svg(tag, attrs) {
   for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
   return e;
 }
+function displayName(t) { return (t && t.label) || (t && t.name) || ""; }
 function kindOf(k) { return KIND[k] || [k, "#b0b8c0"]; }
 function maxPoint(t) { return t.known.reduce((m, k) => Math.max(m, k.point), 0); }
 function factCount(t) { return t.known.reduce((n, k) => n + k.factIds.length, 0); }
@@ -197,7 +207,8 @@ function visibleTerms() {
 }
 
 // ------------------------------------------------------------ map
-function labelHalf(d) { return 4.6 * shortLabel(d.ghost ? d.label + "（存在しない）" : d.term.name).length; }
+function textWidth(text) { let w = 0; for (const ch of text) w += ch.codePointAt(0) > 0x2e80 ? 14 : 7.6; return w; }
+function labelHalf(d) { return textWidth(shortLabel(d.ghost ? d.label + "（存在しない）" : displayName(d.term))) / 2; }
 function layout(nodes, edges) {
   // Deterministic force layout (fixed start, fixed iterations), then a pass that
   // removes overlaps of circles and labels so every theme stays readable.
@@ -252,7 +263,7 @@ function layout(nodes, edges) {
   }
 }
 
-const LABEL_CHARS = 20;
+const LABEL_CHARS = 22;
 function shortLabel(text) { return text.length <= LABEL_CHARS ? text : text.slice(0, LABEL_CHARS - 1) + "…"; }
 
 function evidenceCount(t) { return new Set(t.known.flatMap(k => k.factIds)).size; }
@@ -268,7 +279,7 @@ function fitView(nodes) {
   if (!nodes.length) { Object.assign(view, { x: 0, y: 0, w: 1000, h: 1000 * aspect }); return; }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const d of nodes) {
-    const r = nodeRadius(d), half = Math.max(r, 4.4 * shortLabel(d.ghost ? d.label + "（存在しない）" : d.term.name).length);
+    const r = nodeRadius(d), half = Math.max(r, labelHalf(d));
     x0 = Math.min(x0, d.x - half); x1 = Math.max(x1, d.x + half);
     y0 = Math.min(y0, d.y - r); y1 = Math.max(y1, d.y + r + 26);
   }
@@ -337,9 +348,9 @@ function renderMap() {
       g.append(svg("circle", { r: r + 5, class: "ring" }));
       g.append(svg("circle", { r, class: "body", fill: color, "fill-opacity": opacity, stroke: color }));
       const count = svg("text", { class: "count" }); count.textContent = t.known.length; g.append(count);
-      const label = svg("text", { y: r + 18 }); label.textContent = shortLabel(t.name); g.append(label);
+      const label = svg("text", { y: r + 18 }); label.textContent = shortLabel(displayName(t)); g.append(label);
       const title = svg("title");
-      title.textContent = `${t.name}（${kindOf(t.kind)[0]}）わかったこと ${t.known.length}・最大 Point ${maxPoint(t)}`;
+      title.textContent = `${displayName(t)}\n${t.name}（${kindOf(t.kind)[0]}）わかったこと ${t.known.length}・最大 Point ${maxPoint(t)}`;
       g.append(title);
       const pick = () => { state.selected = t.name; state.tab = "term"; render(); };
       g.onclick = () => { if (!g.dataset.dragged) pick(); delete g.dataset.dragged; };
@@ -444,12 +455,13 @@ function renderPanel() {
   for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.tab === state.tab));
   const panel = document.getElementById("panel");
   panel.replaceChildren();
-  ({ overview: panelOverview, unknown: panelUnknown, issues: panelIssues, term: panelTerm, crest: panelCrest })[state.tab](panel);
+  ({ persona: panelPersona, overview: panelOverview, unknown: panelUnknown, issues: panelIssues, term: panelTerm, crest: panelCrest })[state.tab](panel);
   panel.scrollTop = 0;
 }
 
 function termLink(name) {
-  const b = el("button", "link", name);
+  const b = el("button", "link", displayName(termsByName.get(name)) || name);
+  b.title = name;
   b.onclick = () => { state.selected = name; state.tab = "term"; render(); };
   return b;
 }
@@ -595,6 +607,67 @@ function panelTerm(p) {
   }
 }
 
+// ------------------------------------------------------------ persona
+function answerBlock(text) {
+  const box = el("div", "answer");
+  for (const raw of text.split("\n")) {
+    const line = raw.trimEnd();
+    if (!line.trim() || line.trim() === "---") continue;
+    const refs = line.match(/\[(f\d+(?:,\s*f\d+)*)\]/g) || [];
+    const body = line.replace(/\s*\[(f\d+(?:,\s*f\d+)*)\]/g, "");
+    let e;
+    if (body.startsWith("## ")) e = el("h3", "", body.slice(3));
+    else if (body.startsWith("# ")) e = el("h3", "", body.slice(2));
+    else if (body.startsWith(">")) e = el("blockquote", "", body.replace(/^>\s?/, ""));
+    else e = el("p", "", body);
+    if (refs.length) e.append(el("span", "refs", " " + refs.join(" ")));
+    box.append(e);
+  }
+  return box;
+}
+function panelPersona(p) {
+  const traits = DATA.terms.filter(t => t.purpose === state.purpose && t.kind === "trait")
+    .sort((a, b) => maxPoint(b) - maxPoint(a) || a.name.localeCompare(b.name));
+  const subjects = [...new Set(traits.flatMap(t => t.subjects))];
+  p.append(el("h2", "", subjects.length ? `${subjects.join("、")} さんの個性` : "この人の個性"));
+  p.append(el("p", "meta", "一言を、確からしさの高い順に並べています。押すと、根拠になったわかったことと原文の引用が開きます。"));
+  if (!traits.length) { p.append(el("p", "empty", "まだ「個性」のテーマがありません。")); }
+  for (const t of traits) {
+    const card = el("div", "persona-card");
+    card.append(el("div", t.label ? "one" : "one missing", t.label || `${t.name}（一言がまだありません）`));
+    const sub = el("div", "sub");
+    const facts = new Set(t.known.flatMap(k => k.factIds));
+    const srcs = new Set([...facts].map(id => DATA.facts[id] && DATA.facts[id].source).filter(Boolean));
+    sub.append(el("span", "", `確からしさ ${maxPoint(t)}`), el("span", "", `根拠 ${facts.size} 件・材料 ${srcs.size} 種`));
+    const open = el("button", "link", "根拠を見る");
+    sub.append(open);
+    card.append(sub);
+    const bar = el("div", "bar"); const fill = el("i"); fill.style.width = `${maxPoint(t)}%`; bar.append(fill); card.append(bar);
+    const detail = el("div"); detail.hidden = true;
+    open.onclick = () => {
+      if (!detail.childElementCount) {
+        for (const k of t.known) {
+          detail.append(el("p", "", `${k.text}（${k.point}）`));
+          for (const id of k.factIds) detail.append(factCard(id));
+        }
+        const go = el("button", "link", "テーマの全体を開く");
+        go.onclick = () => { state.selected = t.name; state.tab = "term"; render(); };
+        detail.append(go);
+      }
+      detail.hidden = !detail.hidden;
+      open.textContent = detail.hidden ? "根拠を見る" : "閉じる";
+    };
+    card.append(detail);
+    p.append(card);
+  }
+  const ans = (DATA.answers || {})[state.purpose];
+  if (ans) {
+    p.append(el("h2", "", "振り返りが書いた言葉"));
+    p.append(el("p", "meta", `最新の成功した振り返り（${ans.run}、${ans.mode === "consolidate" ? "まとめ直し" : "読み込み"}）の answer.md です。[f…] は根拠の事実の番号です。`));
+    p.append(answerBlock(ans.text));
+  }
+}
+
 // ------------------------------------------------------------ crest
 // A deterministic picture of the "trait" themes: no AI, same data -> same picture.
 function nameHue(name) {            // stable per theme, so adding themes does not repaint others
@@ -639,7 +712,7 @@ function panelCrest(p) {
       d: `M${c},${c} Q${l[0]},${l[1]} ${tip[0]},${tip[1]} Q${r[0]},${r[1]} ${c},${c}Z`,
       fill: color, "fill-opacity": x.reaction ? 0.85 : 0.3, stroke: color, "stroke-width": 2, cursor: "pointer" });
     path.append(svg("title"));
-    path.lastChild.textContent = `${x.name}\n確からしさ ${x.point}・事実 ${x.facts} 件・材料 ${x.sources.length} 種` +
+    path.lastChild.textContent = `${displayName(termsByName.get(x.name))}\n確からしさ ${x.point}・事実 ${x.facts} 件・材料 ${x.sources.length} 種` +
       (x.reaction ? "・まわりの反応あり" : "");
     path.onclick = () => { state.selected = x.name; state.tab = "term"; render(); };
     box.append(path);
@@ -713,7 +786,7 @@ function renderSpace() {
     g.style.opacity = Math.max(0.35, Math.min(1, 1.15 - (d.z + 300) / 900));
     g.append(svg("circle", { r: r + 5, class: "ring" }));
     g.append(svg("circle", { r, class: "body", fill: color, "fill-opacity": 0.18 + 0.72 * maxPoint(t) / 100, stroke: color }));
-    const label = svg("text", { y: r + 16 }); label.textContent = shortLabel(t.name); g.append(label);
+    const label = svg("text", { y: r + 16 }); label.textContent = shortLabel(displayName(t)); g.append(label);
     const title = svg("title"); title.textContent = `${t.name}（${kindOf(t.kind)[0]}）`; g.append(title);
     g.onclick = () => { state.selected = t.name; state.tab = "term"; render(); };
     gNodes.append(g);

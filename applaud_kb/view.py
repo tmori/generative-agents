@@ -55,6 +55,27 @@ def _context(store, fact):
     return {"start": start, "lines": source.lines[start - 1:end]}
 
 
+def _latest_answers(store):
+    """The answer.md of the newest successful run per purpose (shown in the 個性 tab)."""
+    out = {}
+    runs = store.data / "runs"
+    if not runs.is_dir():
+        return out
+    for run_dir in sorted(runs.iterdir(), reverse=True):
+        record_path, answer = run_dir / "run.json", run_dir / "answer.md"
+        if not (record_path.is_file() and answer.is_file()):
+            continue
+        try:
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            continue
+        purpose = record.get("purpose")
+        if record.get("status") == "ok" and purpose and purpose not in out:
+            out[purpose] = {"run": run_dir.name, "mode": record.get("mode", "read"),
+                            "text": answer.read_text(encoding="utf-8")}
+    return out
+
+
 def build_data(store):
     lower = {name.lower(): name for name in store.terms}
     fact_issues = _fact_issues(store)
@@ -72,7 +93,7 @@ def build_data(store):
             relations.append({"term": target, "target": resolved, "match": match,
                               "reason": r["RelationReason"], "factIds": r.get("FactIDs", []) or []})
         terms.append({
-            "name": term.name, "kind": term.kind, "purpose": term.purpose,
+            "name": term.name, "label": term.label, "kind": term.kind, "purpose": term.purpose,
             "subjects": term.subjects, "legacy": term.legacy, "file": term.file,
             "known": [{
                 "id": k.id, "text": k.text, "point": k.point, "traced": k.traced,
@@ -106,6 +127,7 @@ def build_data(store):
         "sources": sources,
         "issues": [vars(i) for i in store.issues],
         "space": space_mod.build(store),
+        "answers": _latest_answers(store),
         "summary": {
             "terms": len(store.terms), "known": len(known),
             "traced": sum(k.traced for k in known), "facts": len(store.facts),

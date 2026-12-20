@@ -32,6 +32,7 @@ LEGACY_PURPOSE = "praise"
 UNCLASSIFIED = "unclassified"
 DEFAULT_KINDS = ("trait", "person", "method", "output", "concept")
 FACT_KINDS = ("self", "reaction")
+LABEL_MAX = 40
 
 
 @dataclass
@@ -77,6 +78,7 @@ class Term:
     resolved: list
     relations: list
     legacy: bool
+    label: str = ""          # one phrase for the person, e.g. 「〜を大切にする人」
 
 
 @dataclass
@@ -389,6 +391,13 @@ def _parse_term(store, path, allowed_kinds):
     if not _str_list(subjects):
         store.error("bad-subjects", where, "Subjects must be a list of names")
         subjects = []
+    label = contents.get("Label", "")
+    if not isinstance(label, str):
+        store.error("bad-label", where, "Label must be one phrase (a string)")
+        label = ""
+    label = label.strip()
+    if len(label) > LABEL_MAX:
+        store.warn("label-long", where, f"Label has {len(label)} characters; keep it to one phrase (<= {LABEL_MAX})")
 
     known = []
     infos = contents.get("KnownInfos", [])
@@ -448,7 +457,10 @@ def _parse_term(store, path, allowed_kinds):
     ):
         store.error("bad-relations", where, "Relations entries need Term and RelationReason")
         relations = []
-    return Term(name, where, kind, purpose, subjects, known, unknowns, resolved, relations, legacy)
+    term = Term(name, where, kind, purpose, subjects, known, unknowns, resolved, relations, legacy, label)
+    if kind == "trait" and not legacy and not label:
+        store.warn("label-missing", where, "a trait needs a Label: one phrase such as 「〜の人」「〜の傾向がある」「〜を大切にする人」")
+    return term
 
 
 def _load_inputs(store):

@@ -32,7 +32,8 @@ them.
    files. For small files (a few hundred lines) reading them once is fine.
 4. Write facts (schema below) for passages that support or contradict
    something relevant to the purpose. One quotation per fact.
-5. Update the Terms: add or revise KnownInfos and link them to facts with
+5. Update the Terms: give every trait a `Label` (one phrase, see below);
+   add or revise KnownInfos and link them to facts with
    `FactIDs`; set `Point` by the table below; add new UnknownInfo; move answered
    questions to `ResolvedUnknowns`; add Relations with reasons.
 6. Run the check command from the prompt. Fix every error it reports in the
@@ -86,6 +87,7 @@ Keep the 2023 shape (`name` and `contents`). Example:
   "contents": {
     "Term": "steady_challenge",
     "Kind": "trait",
+    "Label": "人が自分で進めるところまで想像する人",
     "Purpose": "praise",
     "Subjects": ["kanetugu2018"],
     "KnownInfos": [
@@ -102,6 +104,13 @@ Keep the 2023 shape (`name` and `contents`). Example:
 
 - `name` equals `Term`; the file name is `<Term>.json`. Use lower_snake_case
   for new Terms.
+- `Label` (required for `Kind: trait`): **one phrase that describes the
+  person**, in the purpose's language, in one of three forms:
+  「〜の人」「〜の傾向がある」「〜を大切にする人」 (or 「〜な人」). At most 40
+  characters. It must follow from the Term's own KnownInfos, so a reader who
+  sees only the Label is not misled; do not add praise words that the
+  KnownInfos do not support. Rewrite it when the KnownInfos change, and append
+  the old one to `LabelHistory`: `{"Label": "<old>", "Run": "<run id>", "Reason": "…"}`.
 - `Kind` is one of the kinds the purpose lists in `terms.kinds`, or `person`,
   `method`, `output`, `concept`.
 - KnownInfo `ID`: the next free number, `k0001`, `k0002`, … across all Terms.
@@ -131,16 +140,18 @@ exist. Write `plan.md`, `notes.md` and `answer.md` as in a normal pass.
    `History` with `"Reason": "merged from <ID>"`. Add to the target
    `"Merged": [{"Term": "<old name>", "Run": "<run id>", "Reason": "…"}]`, then
    delete the old Term file. Repoint every Relation that named the old Term.
-3. **Re-judge**: rewrite KnownInfos that the accumulated facts now support
+3. **Labels**: give every trait a `Label` (rules above); make Labels of
+   different Terms say clearly different things.
+4. **Re-judge**: rewrite KnownInfos that the accumulated facts now support
    better (record the old text in `History`); re-set every Point by the table;
    move UnknownInfo that the facts now answer to `ResolvedUnknowns`; add
    Relations between Terms that the facts connect, each with a reason and
    FactIDs.
-4. You may add facts only by re-reading lines of sources already listed in
+5. You may add facts only by re-reading lines of sources already listed in
    `document.list`, when a quotation is needed to support a merge.
-5. Run the check command until it reports `errors 0`.
-6. Write `answer.md` afresh from the whole store, not as a diff of the last one.
-7. In `notes.md`, list every merge (old → new), every Point change with its
+6. Run the check command until it reports `errors 0`.
+7. Write `answer.md` afresh from the whole store, not as a diff of the last one.
+8. In `notes.md`, list every merge (old → new), every Point change with its
    reason, and every Term you considered merging but kept apart.
 
 ## Point (confidence, 0–100)

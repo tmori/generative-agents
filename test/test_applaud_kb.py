@@ -161,6 +161,22 @@ class TermTests(unittest.TestCase):
     def tearDown(self):
         self.home.cleanup()
 
+    def test_trait_label_rules(self):
+        self.home.term("a", [known("k1", 30, ["f1"])])
+        self.home.term("b", [known("k2", 30, ["f2"])], Label="手順の入口まで想像する人")
+        self.home.term("c", [known("k3", 30, ["f3"])], Label=["x"])
+        self.home.term("d", [known("k4", 30, ["f1"])], Kind="concept")
+        self.home.term("e", [known("k5", 30, ["f2"])], Label="あ" * 41)
+        store = load(self.home.dir)
+        where = {i.code: [] for i in store.issues}
+        for i in store.issues: where[i.code].append(i.where)
+        self.assertEqual(sorted(where.get("label-missing", [])),
+                         ["applaud_data/reflections_data/data_model/a.json",
+                          "applaud_data/reflections_data/data_model/c.json"])   # c: not a string
+        self.assertIn("bad-label", where)
+        self.assertIn("label-long", where)
+        self.assertEqual(store.terms["b"].label, "手順の入口まで想像する人")
+
     def test_unknown_fact_reference(self):
         self.home.term("t", [known("k1", 30, ["f9"])])
         self.assertIn("unknown-fact", codes(load(self.home.dir)))
