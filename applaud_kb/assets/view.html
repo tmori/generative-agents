@@ -38,7 +38,8 @@ main { display:grid; grid-template-columns:minmax(0,1fr) minmax(340px,420px); ga
 .edge.case { stroke:var(--warn); stroke-dasharray:3 4; }
 .edge.missing { stroke:#6b7785; stroke-dasharray:2 5; }
 .edge.hi { opacity:1; stroke-width:2.6; }
-.node { cursor:pointer; }
+.node { cursor:grab; touch-action:none; }
+.node.moving { cursor:grabbing; }
 .node circle.body { stroke-width:1.8; }
 .node.untraced circle.body { stroke-dasharray:4 3; }
 .node.ghost circle.body { fill:none; stroke:#56626e; stroke-dasharray:2 3; }
@@ -107,7 +108,7 @@ ul.plain li { border-bottom:1px solid var(--line); padding:7px 0; font-size:12.5
       <span class="legend">
         <span><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="#6ddac5" fill-opacity=".8" stroke="#6ddac5"/></svg>根拠あり</span>
         <span><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="#6ddac5" fill-opacity=".3" stroke="#6ddac5" stroke-dasharray="3 2"/></svg>根拠未確認（点線）</span>
-        <span>大きさ = わかったことの数・濃さ = 確からしさ</span>
+        <span>大きさ = 根拠の事実の数・濃さ = 確からしさ・点の中の数字 = わかったことの数・点はドラッグで動かせます</span>
       </span>
     </div>
     <svg id="map" role="img" aria-label="テーマのつながり"></svg>
@@ -188,21 +189,24 @@ function visibleTerms() {
 }
 
 // ------------------------------------------------------------ map
+function labelHalf(d) { return 4.6 * shortLabel(d.ghost ? d.label + "（存在しない）" : d.term.name).length; }
 function layout(nodes, edges) {
-  // Deterministic force layout: fixed start on a circle, fixed iteration count.
+  // Deterministic force layout (fixed start, fixed iterations), then a pass that
+  // removes overlaps of circles and labels so every theme stays readable.
   const n = nodes.length, cx = 500, cy = 350;
-  nodes.forEach((d, i) => { const a = 2 * Math.PI * i / Math.max(n, 1); d.x = cx + 260 * Math.cos(a); d.y = cy + 220 * Math.sin(a); });
+  for (const d of nodes) d.r = nodeRadius(d);
+  nodes.forEach((d, i) => { const a = 2 * Math.PI * i / Math.max(n, 1); d.x = cx + 300 * Math.cos(a); d.y = cy + 260 * Math.sin(a); });
   if (n < 2) { if (n) { nodes[0].x = cx; nodes[0].y = cy; } return; }
-  const k = Math.sqrt(1000 * 700 / n) * 0.4;
-  const MIN_GAP = 125;   // keep (shortened) labels of neighbouring nodes apart
+  const k = Math.sqrt(1000 * 700 / n) * 0.35;
+  const gap = (a, b) => a.r + b.r + 60;               // wanted distance between two circles
   const index = new Map(nodes.map((d, i) => [d.id, i]));
   for (let it = 0; it < 400; it++) {
     const t = 30 * (1 - it / 400) + 1;
     const disp = nodes.map(() => [0, 0]);
     for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
       let dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y;
-      const d = Math.max(Math.hypot(dx, dy), 1);
-      const f = k * k / d + (d < MIN_GAP ? (MIN_GAP - d) * 2 : 0);
+      const d = Math.max(Math.hypot(dx, dy), 1), g = gap(nodes[i], nodes[j]);
+      const f = k * k / d + (d < g ? (g - d) * 3 : 0);
       dx /= d; dy /= d;
       disp[i][0] += dx * f; disp[i][1] += dy * f; disp[j][0] -= dx * f; disp[j][1] -= dy * f;
     }
@@ -214,18 +218,38 @@ function layout(nodes, edges) {
       disp[a][0] -= dx * f; disp[a][1] -= dy * f; disp[b][0] += dx * f; disp[b][1] += dy * f;
     }
     nodes.forEach((d, i) => {
-      disp[i][0] += (cx - d.x) * 0.35; disp[i][1] += (cy - d.y) * 0.35;
+      disp[i][0] += (cx - d.x) * 0.5; disp[i][1] += (cy - d.y) * 0.5;   // keep loose themes near the rest
       const m = Math.max(Math.hypot(disp[i][0], disp[i][1]), 1e-9);
       d.x += disp[i][0] / m * Math.min(m, t); d.y += disp[i][1] / m * Math.min(m, t);
     });
+  }
+  // Overlap removal: a node occupies its circle plus the label under it.
+  for (let pass = 0; pass < 300; pass++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const a = nodes[i], b = nodes[j];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const needX = Math.max(a.r, labelHalf(a)) + Math.max(b.r, labelHalf(b)) + 16;
+      const needY = a.r + b.r + 40;                    // room for the label line
+      const ox = needX - Math.abs(dx), oy = needY - Math.abs(dy);
+      if (ox <= 0 || oy <= 0) continue;
+      moved = true;
+      if (ox * 0.6 < oy) {                             // cheaper to separate sideways
+        const s = (dx >= 0 ? 1 : -1) * ox / 2; a.x -= s; b.x += s;
+      } else {
+        const s = (dy >= 0 ? 1 : -1) * oy / 2; a.y -= s; b.y += s;
+      }
+    }
+    if (!moved) break;
   }
 }
 
 const LABEL_CHARS = 20;
 function shortLabel(text) { return text.length <= LABEL_CHARS ? text : text.slice(0, LABEL_CHARS - 1) + "…"; }
 
+function evidenceCount(t) { return new Set(t.known.flatMap(k => k.factIds)).size; }
 function nodeRadius(d) {
-  return d.ghost ? 11 : 14 + 6 * Math.sqrt(d.term.known.length + factCount(d.term));
+  return d.ghost ? 11 : Math.min(40, 14 + 3.5 * Math.sqrt(evidenceCount(d.term)));
 }
 
 function fitView(nodes) {
@@ -264,11 +288,17 @@ function renderMap() {
   nodes.push(...ghosts.values());
   nodes.sort((a, b) => a.id.localeCompare(b.id));
   layout(nodes, edges);
+  for (const d of nodes) {                              // positions the user dragged to
+    const saved = moved.get(state.purpose + "|" + d.id);
+    if (saved) { d.x = saved.x; d.y = saved.y; }
+  }
   const pos = new Map(nodes.map(d => [d.id, d]));
+  const lines = [];
   const gEdges = svg("g"), gNodes = svg("g");
   for (const e of edges) {
     const a = pos.get(e.from), b = pos.get(e.to);
     const line = svg("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "edge " + e.match });
+    lines.push({ line, a, b });
     if (state.selected && (e.from === state.selected || e.to === state.selected)) line.classList.add("hi");
     const title = svg("title");
     title.textContent = `${e.from} → ${e.to.replace(/^\?/, "")}: ${e.reason}` +
@@ -297,9 +327,10 @@ function renderMap() {
       title.textContent = `${t.name}（${kindOf(t.kind)[0]}）わかったこと ${t.known.length}・最大 Point ${maxPoint(t)}`;
       g.append(title);
       const pick = () => { state.selected = t.name; state.tab = "term"; render(); };
-      g.onclick = pick;
+      g.onclick = () => { if (!g.dataset.dragged) pick(); delete g.dataset.dragged; };
       g.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } };
     }
+    enableNodeDrag(g, d, lines);
     gNodes.append(g);
   }
   map.append(gEdges, gNodes);
@@ -317,6 +348,44 @@ function renderMap() {
   if (hidden) add("非表示", hidden);
   const p = DATA.purposes.find(x => x.name === state.purpose);
   document.getElementById("question").textContent = p && p.question ? "問い: " + p.question : "目的: " + state.purpose;
+}
+
+const moved = new Map();       // purpose|theme -> {x, y}, kept while the page is open
+function svgPoint(ev) {
+  const rect = document.getElementById("map").getBoundingClientRect();
+  return [view.x + (ev.clientX - rect.left) / rect.width * view.w,
+          view.y + (ev.clientY - rect.top) / rect.height * view.h];
+}
+function enableNodeDrag(g, d, lines) {
+  let start = null;
+  g.addEventListener("pointerdown", ev => {
+    if (ev.button !== 0) return;
+    const [px, py] = svgPoint(ev);
+    start = { px, py, x: d.x, y: d.y, cx: ev.clientX, cy: ev.clientY, active: false };
+    g.setPointerCapture(ev.pointerId);
+    ev.stopPropagation();
+  });
+  g.addEventListener("pointermove", ev => {
+    if (!start) return;
+    if (!start.active && Math.hypot(ev.clientX - start.cx, ev.clientY - start.cy) < 4) return;
+    start.active = true; g.classList.add("moving");
+    const [px, py] = svgPoint(ev);
+    d.x = start.x + px - start.px; d.y = start.y + py - start.py;
+    g.setAttribute("transform", `translate(${d.x},${d.y})`);
+    for (const l of lines) {
+      if (l.a === d) { l.line.setAttribute("x1", d.x); l.line.setAttribute("y1", d.y); }
+      if (l.b === d) { l.line.setAttribute("x2", d.x); l.line.setAttribute("y2", d.y); }
+    }
+  });
+  const end = () => {
+    if (start && start.active) {
+      g.dataset.dragged = "1";
+      moved.set(state.purpose + "|" + d.id, { x: d.x, y: d.y });
+    }
+    start = null; g.classList.remove("moving");
+  };
+  g.addEventListener("pointerup", end);
+  g.addEventListener("pointercancel", end);
 }
 
 function applyView() {
@@ -371,7 +440,8 @@ function panelOverview(p) {
   const ul = el("ul", "plain");
   for (const line of [
     "点はテーマ、線はテーマどうしのつながりです。線にマウスを乗せると、つながりの理由が出ます。",
-    "点の大きさは、わかったことと根拠の数です。濃さは確からしさ（Point の最大値）です。",
+    "点の大きさは、根拠になっている事実の数です（多いほど大きく、上限あり）。濃さは確からしさ（Point の最大値）、点の中の数字はわかったことの数です。",
+    "点はドラッグで動かせます。動かした位置は、ページを開いている間は保たれます。",
     "点線の点は、根拠になる事実がまだ1つもないテーマです（2023年のデータは全部これです）。",
     "点を押すと、右にテーマの中身が出ます。わかったことから、事実と原文の行までたどれます。",
     "黄色の点線は、名前の大文字・小文字だけが違うつながり、灰色の点線は存在しないテーマへのつながりです。",
