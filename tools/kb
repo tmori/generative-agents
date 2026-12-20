@@ -1,0 +1,4 @@
+#!/bin/sh
+# kb: check and index an Applaud home (no AI is called).
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m applaud_kb "$@"

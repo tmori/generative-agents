@@ -72,6 +72,28 @@ response and embedding functions now requires explicitly setting
 `APPLAUD_PROVIDER=openai`, and their original API models and dependencies may
 require migration.
 
+### Knowledge store checker (redesign, stage 1)
+
+The redesign in [docs/design/agent-knowledge-store.md](docs/design/agent-knowledge-store.md)
+keeps the 2023 reflection data (Term / KnownInfos / UnknownInfo / Relations) and
+adds facts: literal quotations with line ranges and speakers. `tools/kb` checks
+and indexes such data. It calls no AI.
+
+```bash
+tools/kb check --home .          # check the bundled 2023 sample (read-only)
+tools/kb index --home . --stdout # print the index the agent will read first
+tools/kb check                   # check your own data in $APPLAUD_HOME (default ~/applaud-home)
+tools/kb index                   # write $APPLAUD_HOME/applaud_data/INDEX.md
+```
+
+Operational data (your text files, facts and reflections) lives in
+`$APPLAUD_HOME`, outside the repository, and is never committed; `kb index`
+refuses to write inside the repository. Run the tests with:
+
+```bash
+PYTHONPATH=. python3 -m unittest discover -s test -p 'test_*.py'
+```
+
 There are 3 Plans to answer the question for multiple documents using LLM.
 
 In this repository, we are experimenting Plan C using generative-agents.

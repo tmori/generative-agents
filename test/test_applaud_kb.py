@@ -1,0 +1,266 @@
+"""Tests for the knowledge store checker and index (stage 1). No AI is called."""
+
+import io
+import json
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+from applaud_kb import index
+from applaud_kb.__main__ import main
+from applaud_kb.store import REPO_ROOT, HomeError, guard_writable, load
+
+SOURCE = "\n".join([
+    "2025-03-14T10:22 kanetugu2018: 最小ケース作ったので置いておきます",
+    "2025-03-14T10:30 hanako: おかげで同じ不具合を再現できました",
+    "2025-03-15T09:00 kanetugu2018: 手順も README に書きました",
+    "2025-03-16T09:00 kanetugu2018: 次は CI でも回します",
+]) + "\n"
+
+
+def codes(store, level="error"):
+    return sorted(i.code for i in store.issues if i.level == level)
+
+
+class Home:
+    """A throwaway APPLAUD_HOME built from small pieces."""
+
+    def __init__(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="applaud-home-"))
+        self.data = self.dir / "applaud_data"
+        (self.data / "documents" / "dbs").mkdir(parents=True)
+        (self.data / "reflections_data" / "data_model").mkdir(parents=True)
+        (self.data / "facts").mkdir()
+        self.source("chat", SOURCE, {"speakerPattern": r"^\S+ (?P<speaker>[^:]+): "})
+
+    def cleanup(self):
+        shutil.rmtree(self.dir)
+
+    def json(self, relative, value):
+        path = self.data / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+
+    def source(self, source_id, text, metadata=None):
+        (self.data / "documents" / "dbs" / source_id).write_text(text, encoding="utf-8")
+        listing = self.data / "documents" / "document.list"
+        old = listing.read_text(encoding="utf-8") if listing.exists() else ""
+        listing.write_text(old + source_id + "\n", encoding="utf-8")
+        meta_path = self.data / "documents" / "source_metadata.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+        meta[source_id] = metadata or {}
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+    def fact(self, fact_id, lines, quote, speaker="kanetugu2018", kind="self", source="chat"):
+        self.json(f"facts/{fact_id}.json", {
+            "id": fact_id, "source": source, "lines": lines, "quote": quote,
+            "speaker": speaker, "kind": kind, "claim": "test claim",
+        })
+
+    def term(self, name, known=(), **contents):
+        body = {"Term": name, "Kind": "trait", "Purpose": "praise", "Subjects": ["kanetugu2018"],
+                "KnownInfos": list(known), "UnknownInfo": [], "Relations": []}
+        body.update(contents)
+        self.json(f"reflections_data/data_model/{name}.json", {"name": name, "contents": body})
+
+
+def known(known_id, point, fact_ids, documents=("chat",)):
+    return {"ID": known_id, "KnownInfo": "text", "Point": point,
+            "DocumentIDs": list(documents), "FactIDs": list(fact_ids)}
+
+
+class LegacyDataTests(unittest.TestCase):
+    def test_2023_sample_loads_without_errors(self):
+        home = Path(tempfile.mkdtemp(prefix="applaud-legacy-"))
+        try:
+            shutil.copytree(REPO_ROOT / "applaud_data", home / "applaud_data")
+            store = load(home)
+            self.assertEqual(codes(store), [])
+            self.assertEqual(len(store.terms), 8)
+            self.assertEqual(len(store.sources), 2)
+            known_infos = [k for t in store.terms.values() for k in t.known]
+            self.assertEqual(len(known_infos), 5)
+            self.assertTrue(all(not k.traced for k in known_infos))
+            self.assertTrue(all(t.legacy and t.kind == "unclassified" and t.purpose == "praise"
+                                for t in store.terms.values()))
+            self.assertIn("relation-case", codes(store, "warning"))
+        finally:
+            shutil.rmtree(home)
+
+
+class FactTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Home()
+
+    def tearDown(self):
+        self.home.cleanup()
+
+    def test_traced_known_info_passes(self):
+        self.home.fact("f1", [1, 1], "最小ケース作ったので置いておきます")
+        self.home.term("sharing", [known("k1", 40, ["f1"])])
+        store = load(self.home.dir)
+        self.assertEqual(codes(store), [])
+        self.assertTrue(store.terms["sharing"].known[0].traced)
+
+    def test_quote_must_be_literal(self):
+        self.home.fact("f1", [1, 1], "最小のケースを作った")
+        self.assertIn("quote-not-found", codes(load(self.home.dir)))
+
+    def test_multi_line_quote(self):
+        self.home.fact("f1", [1, 2], "置いておきます\n2025-03-14T10:30 hanako: おかげで")
+        self.assertEqual(codes(load(self.home.dir)), [])
+
+    def test_lines_out_of_range(self):
+        self.home.fact("f1", [4, 5], "CI")
+        self.assertIn("lines-out-of-range", codes(load(self.home.dir)))
+
+    def test_speaker_must_match_line(self):
+        self.home.fact("f1", [2, 2], "再現できました", speaker="kanetugu2018")
+        self.assertIn("speaker-mismatch", codes(load(self.home.dir)))
+
+    def test_speaker_alias_from_people(self):
+        self.home.json("people.json", {"people": [{"id": "hanako-yamada", "aliases": ["hanako"]}]})
+        self.home.fact("f1", [2, 2], "再現できました", speaker="hanako-yamada", kind="reaction")
+        self.assertEqual(codes(load(self.home.dir)), [])
+
+    def test_author_used_without_pattern(self):
+        self.home.source("diary", "今日は README を直した\n", {"author": "kanetugu2018"})
+        self.home.fact("f1", [1, 1], "README を直した", source="diary")
+        self.assertEqual(codes(load(self.home.dir)), [])
+
+    def test_source_without_speaker_rule_is_a_warning(self):
+        self.home.source("note", "メモ\n")
+        self.home.fact("f1", [1, 1], "メモ", source="note")
+        store = load(self.home.dir)
+        self.assertEqual(codes(store), [])
+        self.assertIn("speaker-unverified", codes(store, "warning"))
+
+    def test_fact_id_must_match_file(self):
+        self.home.json("facts/f1.json", {"id": "f2", "source": "chat", "lines": [1, 1],
+                                         "quote": "最小", "speaker": "kanetugu2018",
+                                         "kind": "self", "claim": "c"})
+        self.assertIn("fact-id-file", codes(load(self.home.dir)))
+
+    def test_non_utf8_source_is_an_error(self):
+        (self.home.data / "documents" / "dbs" / "chat").write_bytes("最小".encode("shift_jis"))
+        self.assertIn("not-utf8", codes(load(self.home.dir)))
+
+
+class TermTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Home()
+        self.home.fact("f1", [1, 1], "最小ケース")
+        self.home.fact("f2", [3, 3], "README")
+        self.home.fact("f3", [4, 4], "CI")
+        self.home.fact("r1", [2, 2], "再現できました", speaker="hanako", kind="reaction")
+
+    def tearDown(self):
+        self.home.cleanup()
+
+    def test_unknown_fact_reference(self):
+        self.home.term("t", [known("k1", 30, ["f9"])])
+        self.assertIn("unknown-fact", codes(load(self.home.dir)))
+
+    def test_duplicate_known_id_across_terms(self):
+        self.home.term("a", [known("k1", 30, ["f1"])])
+        self.home.term("b", [known("k1", 30, ["f2"])])
+        self.assertIn("duplicate-known-id", codes(load(self.home.dir)))
+
+    def test_point_rubric(self):
+        self.home.term("t", [known("high", 85, ["f1", "f2"]), known("ok", 85, ["f1", "f2", "f3", "r1"])])
+        warnings = [i for i in load(self.home.dir).warnings if i.code == "point-rubric"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("high", warnings[0].message)
+
+    def test_resolved_unknown_must_point_to_known(self):
+        self.home.term("t", [known("k1", 30, ["f1"])],
+                       ResolvedUnknowns=[{"UnknownInfo": "q", "ByKnownInfo": "k404", "Run": "r"}])
+        self.assertIn("unknown-known-id", codes(load(self.home.dir)))
+
+    def test_point_as_string_is_a_warning(self):
+        self.home.term("t", [{"KnownInfo": "x", "Point": "70", "DocumentIDs": ["chat"]}])
+        store = load(self.home.dir)
+        self.assertEqual(codes(store), [])
+        self.assertIn("point-is-string", codes(store, "warning"))
+        self.assertEqual(store.terms["t"].known[0].point, 70.0)
+
+    def test_point_out_of_range(self):
+        self.home.term("t", [{"KnownInfo": "x", "Point": 140, "DocumentIDs": ["chat"]}])
+        self.assertIn("bad-point", codes(load(self.home.dir)))
+
+    def test_unknown_kind_needs_a_purpose_that_defines_it(self):
+        self.home.term("t", [], Kind="habit")
+        self.assertIn("bad-kind", codes(load(self.home.dir)))
+        purposes = self.home.dir / "purposes"
+        purposes.mkdir()
+        (purposes / "praise.yaml").write_text(
+            "name: praise\nquestion: q\nterms:\n  kinds: [habit]\n", encoding="utf-8")
+        self.assertEqual(codes(load(self.home.dir)), [])
+
+    def test_purpose_name_must_match_file(self):
+        purposes = self.home.dir / "purposes"
+        purposes.mkdir()
+        (purposes / "praise.yaml").write_text("name: other\nquestion: q\nterms: {kinds: [trait]}\n",
+                                              encoding="utf-8")
+        self.assertIn("bad-purpose", codes(load(self.home.dir)))
+
+    def test_document_ids_follow_facts(self):
+        self.home.source("diary", "README を直した\n", {"author": "kanetugu2018"})
+        self.home.fact("d1", [1, 1], "README", source="diary")
+        self.home.term("t", [known("k1", 30, ["d1"], documents=["chat"])])
+        self.assertIn("document-ids-incomplete", codes(load(self.home.dir), "warning"))
+
+
+class IndexTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Home()
+        self.home.fact("f1", [1, 1], "最小ケース")
+        self.home.term("sharing", [known("k1", 40, ["f1"])], UnknownInfo=["会話でも同じか"])
+
+    def tearDown(self):
+        self.home.cleanup()
+
+    def test_index_is_deterministic_and_lists_unknowns(self):
+        first = index.build(load(self.home.dir))
+        self.assertEqual(first, index.build(load(self.home.dir)))
+        self.assertIn("- sharing — known 1 (traced 1)", first)
+        self.assertIn("- sharing: 会話でも同じか", first)
+        self.assertIn("- chat: lines 1-4", first)
+
+    def test_unread_follows_state(self):
+        self.home.json("state/praise.json", {"sources": {"chat": {"lines_read": 3}}})
+        self.assertIn("- chat: lines 4-4", index.build(load(self.home.dir)))
+        self.home.json("state/praise.json", {"sources": {"chat": {"lines_read": 4}}})
+        self.assertNotIn("- chat: lines", index.build(load(self.home.dir)))
+
+    def test_cli_writes_index_outside_repo(self):
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["index", "--home", str(self.home.dir)]), 0)
+        self.assertTrue((self.home.data / "INDEX.md").is_file())
+
+    def test_cli_refuses_errors(self):
+        self.home.fact("bad", [1, 1], "存在しない引用")
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["index", "--home", str(self.home.dir)]), 1)
+        self.assertFalse((self.home.data / "INDEX.md").exists())
+
+
+class GuardTests(unittest.TestCase):
+    def test_repository_is_not_a_writable_home(self):
+        with self.assertRaises(HomeError):
+            guard_writable(REPO_ROOT)
+        with self.assertRaises(HomeError):
+            guard_writable(REPO_ROOT / "applaud_data")
+        guard_writable(REPO_ROOT, allow_repo_home=True)
+        guard_writable(Path(tempfile.gettempdir()))
+
+    def test_cli_index_refuses_repo_home(self):
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["index", "--home", str(REPO_ROOT)]), 2)
+        self.assertFalse((REPO_ROOT / "applaud_data" / "INDEX.md").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
