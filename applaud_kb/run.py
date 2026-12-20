@@ -1,8 +1,8 @@
 """Set up a home and run one reflection pass with a subscription CLI (design 3, 4).
 
-Only the subscription-login Claude Code CLI is supported here (Codex: stage 4).
-API keys are removed from the environment and the login is checked before any
-request, by the same code the agent-backed Applaud uses (agent_backend.py).
+Providers: Claude Code (restricted mode) and Codex (workspace-write sandbox).
+API keys are removed from the environment and the subscription login is checked
+before any request (agent_backend.py, plus the stricter checks below).
 """
 
 from datetime import datetime, timezone
@@ -92,6 +92,9 @@ def _backend():
 
 
 INHERITED_PREFIXES = ("CLAUDE_CODE_", "ANTHROPIC_", "CLAUDECODE", "CLAUDE_AGENT_", "OPENAI_", "CODEX_")
+KEEP = ("CODEX_HOME",)   # where Codex keeps its ChatGPT login
+CODEX_MODEL = "gpt-6.2-sol"
+CODEX_EFFORT = "high"
 
 
 def clean_environment(env):
@@ -101,7 +104,7 @@ def clean_environment(env):
     inherit that host's settings, e.g. CLAUDE_CODE_SIMPLE=1, which skips the
     OAuth (subscription) login and authenticates with API credentials only.
     """
-    return {k: v for k, v in env.items() if not k.startswith(INHERITED_PREFIXES)}
+    return {k: v for k, v in env.items() if k in KEEP or not k.startswith(INHERITED_PREFIXES)}
 
 
 class PlanError(RuntimeError):
@@ -155,6 +158,57 @@ def claude_command(prompt, max_turns):
     ]
 
 
+def require_codex_chatgpt(directory, env, runner=subprocess.run):
+    """Codex must be logged in with ChatGPT (subscription), not an API key."""
+    try:
+        result = runner(["codex", "login", "status"], cwd=directory, env=env, text=True,
+                        encoding="utf-8", capture_output=True, timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise PlanError(f"could not read the Codex login status: {e}") from e
+    text = (result.stdout or "") + (result.stderr or "")
+    if result.returncode or "Logged in using ChatGPT" not in text:
+        raise PlanError("Codex is not logged in with ChatGPT; requests could be billed to an API key, "
+                        "so nothing was sent. Run `codex login` with the ChatGPT account.")
+    return "chatgpt"
+
+
+def codex_command(home, prompt, model=CODEX_MODEL, effort=CODEX_EFFORT):
+    """Codex in the workspace-write sandbox: writes only inside the home, no
+    network, no user config or exec rules, nothing persisted."""
+    return [
+        "codex", "exec", "--json",
+        "--sandbox", "workspace-write",
+        "-c", "sandbox_workspace_write.network_access=false",
+        "-c", "approval_policy=\"never\"",
+        "-c", f"model_reasoning_effort=\"{effort}\"",
+        "--model", model,
+        "-C", str(home),
+        "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+        prompt,
+    ]
+
+
+def parse_codex_events(stdout):
+    """Sum token usage and count turns from `codex exec --json` events."""
+    usage, turns, failed, last = {}, 0, False, None
+    for line in (stdout or "").splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        kind = event.get("type")
+        if kind == "turn.completed":
+            turns += 1
+            for key, value in (event.get("usage") or {}).items():
+                if isinstance(value, (int, float)):
+                    usage[key] = usage.get(key, 0) + value
+        elif kind in ("turn.failed", "error"):
+            failed = True
+        elif kind == "item.completed" and (event.get("item") or {}).get("type") == "agent_message":
+            last = event["item"].get("text")
+    return {"num_turns": turns, "usage": usage, "is_error": failed, "result": last}
+
+
 def build_prompt(run_id, purpose_name, purpose_text):
     return (
         f"Run ID: {run_id}\n"
@@ -180,8 +234,8 @@ def run(home, purpose, provider="claude-code", max_turns=None, timeout=DEFAULT_T
         dry_run=False, runner=subprocess.run, backend=None, log=print, plan_runner=subprocess.run):
     home = Path(home).resolve()
     guard_writable(home)
-    if provider != "claude-code":
-        raise RunError(f"provider {provider} is not supported yet (Codex comes in stage 4)")
+    if provider not in ("claude-code", "codex"):
+        raise RunError(f"unknown provider {provider}; use claude-code or codex")
     purpose_path = home / "purposes" / f"{purpose}.yaml"
     if not purpose_path.is_file():
         raise RunError(f"{purpose_path} does not exist")
@@ -199,11 +253,16 @@ def run(home, purpose, provider="claude-code", max_turns=None, timeout=DEFAULT_T
     for name in ("AGENTS.md", "CLAUDE.md"):
         shutil.copyfile(PROCEDURE, home / name)
     prompt = build_prompt(run_id, purpose, purpose_text)
-    command = claude_command(prompt, turns)
+    if provider == "codex":
+        command = codex_command(home, prompt)
+        shown = command[:-1] + ["<prompt>"]
+    else:
+        command = claude_command(prompt, turns)
+        shown = command[:2] + ["<prompt>"] + command[3:]
     snapshot = _snapshot(store, purpose)
     before = _summary(store)
     record = {"run": run_id, "provider": provider, "purpose": purpose, "max_turns": turns,
-              "command": command[:2] + ["<prompt>"] + command[3:], "before": before,
+              "command": shown, "before": before,
               "unread_at_start": snapshot}
     (run_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
     if dry_run:
@@ -215,13 +274,17 @@ def run(home, purpose, provider="claude-code", max_turns=None, timeout=DEFAULT_T
     env = clean_environment(backend._subscription_environment())
     try:                                                 # both raise before any inference
         backend._check_subscription(provider, str(home))
-        record["plan"] = require_subscription_plan(home, env, runner=plan_runner)
+        if provider == "codex":
+            record["plan"] = require_codex_chatgpt(home, env, runner=plan_runner)
+        else:
+            record["plan"] = require_subscription_plan(home, env, runner=plan_runner)
     except Exception as e:
         record.update(status="refused", reason=str(e))
         (run_dir / "run.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         raise
     env["APPLAUD_HOME"] = str(home)
-    log(f"run {run_id}: starting Claude Code (max {turns} turns)")
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    log(f"run {run_id}: starting {provider}" + (f" (max {turns} turns)" if provider == "claude-code" else ""))
     started = time.monotonic()
     try:
         result = runner(command, cwd=home, env=env, text=True, encoding="utf-8",
@@ -229,17 +292,21 @@ def run(home, purpose, provider="claude-code", max_turns=None, timeout=DEFAULT_T
     except subprocess.TimeoutExpired:
         record.update(status="timeout", seconds=round(time.monotonic() - started, 1))
         (run_dir / "run.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
-        raise RunError(f"Claude Code did not finish within {timeout} s")
+        raise RunError(f"{provider} did not finish within {timeout} s")
     record["seconds"] = round(time.monotonic() - started, 1)
     record["exit_code"] = result.returncode
-    (run_dir / "agent_stdout.json").write_text(result.stdout or "", encoding="utf-8")
+    suffix = "jsonl" if provider == "codex" else "json"
+    (run_dir / f"agent_stdout.{suffix}").write_text(result.stdout or "", encoding="utf-8")
     (run_dir / "agent_stderr.txt").write_text(result.stderr or "", encoding="utf-8")
-    try:
-        agent = json.loads(result.stdout)
-    except (json.JSONDecodeError, TypeError):
-        agent = {}
+    if provider == "codex":
+        agent = parse_codex_events(result.stdout)
+    else:
+        try:
+            agent = json.loads(result.stdout)
+        except (json.JSONDecodeError, TypeError):
+            agent = {}
     record["agent"] = {k: agent.get(k) for k in
-                       ("subtype", "is_error", "num_turns", "duration_ms", "usage", "total_cost_usd")}
+                       ("subtype", "is_error", "num_turns", "duration_ms", "usage", "total_cost_usd", "result")}
 
     after_store = load(home)
     record["after"] = _summary(after_store)

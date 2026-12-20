@@ -470,8 +470,9 @@ class RunTests(unittest.TestCase):
 
     def test_inherited_host_variables_are_removed(self):
         env = run_mod.clean_environment({"PATH": "/bin", "HOME": "/h", "CLAUDE_CODE_SIMPLE": "1",
-                                         "ANTHROPIC_BASE_URL": "x", "CLAUDECODE": "1", "OPENAI_API_KEY": "k"})
-        self.assertEqual(env, {"PATH": "/bin", "HOME": "/h"})
+                                         "ANTHROPIC_BASE_URL": "x", "CLAUDECODE": "1", "OPENAI_API_KEY": "k",
+                                         "CODEX_API_KEY": "k", "CODEX_HOME": "/c"})
+        self.assertEqual(env, {"PATH": "/bin", "HOME": "/h", "CODEX_HOME": "/c"})
 
     def test_dry_run_calls_nothing(self):
         runner, calls = self.agent()
@@ -481,10 +482,69 @@ class RunTests(unittest.TestCase):
 
     def test_refuses_store_with_errors_and_other_providers(self):
         with self.assertRaises(run_mod.RunError):
-            run_mod.run(self.home, "praise", provider="codex", backend=FakeBackend())
+            run_mod.run(self.home, "praise", provider="gemini", backend=FakeBackend())
         (self.home / "applaud_data" / "facts" / "bad.json").write_text("{", encoding="utf-8")
         with self.assertRaises(run_mod.RunError):
             run_mod.run(self.home, "praise", backend=FakeBackend())
+
+
+def codex_login(text="Logged in using ChatGPT", code=0):
+    def runner(command, **kwargs):
+        return subprocess.CompletedProcess(command, code, text, "")
+    return runner
+
+
+class CodexRunTests(RunTests):
+    """The same store and checks, with the Codex provider."""
+
+    def codex_agent(self, quote="地道にコツコツやっていればいつか実現できるはずですよ〜．", failed=False):
+        runner, calls = self.agent(quote=quote)
+
+        def codex_runner(command, cwd, env, **kwargs):
+            runner(command, cwd, env, **kwargs)
+            events = [{"type": "thread.started"},
+                      {"type": "item.completed", "item": {"type": "agent_message", "text": "done"}},
+                      {"type": "turn.failed"} if failed else
+                      {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 40,
+                                                           "output_tokens": 20}}]
+            return subprocess.CompletedProcess(command, 0, "\n".join(json.dumps(e) for e in events), "")
+        return codex_runner, calls
+
+    def test_codex_run_succeeds(self):
+        runner, calls = self.codex_agent()
+        backend = FakeBackend()
+        record = run_mod.run(self.home, "praise", provider="codex", runner=runner, backend=backend,
+                             log=lambda *_: None, plan_runner=codex_login())
+        self.assertEqual(record["status"], "ok")
+        self.assertEqual(backend.checked, ["codex"])
+        self.assertEqual(record["agent"]["usage"]["input_tokens"], 100)
+        self.assertEqual(record["agent"]["num_turns"], 1)
+        self.assertEqual(record["after"]["traced"], 1)
+        command, cwd, env = calls[0]
+        self.assertEqual(command[:2], ["codex", "exec"])
+        self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
+        self.assertTrue((self.home / "applaud_data" / "runs" / record["run"] / "agent_stdout.jsonl").is_file())
+
+    def test_codex_command_is_sandboxed(self):
+        command = run_mod.codex_command(self.home, "P")
+        self.assertEqual(command[command.index("--sandbox") + 1], "workspace-write")
+        self.assertIn("sandbox_workspace_write.network_access=false", command)
+        self.assertIn("--ignore-user-config", command)
+        self.assertEqual(command[command.index("-C") + 1], str(self.home))
+        self.assertEqual(command[-1], "P")
+
+    def test_codex_api_key_login_means_no_request(self):
+        runner, calls = self.codex_agent()
+        with self.assertRaises(run_mod.PlanError):
+            run_mod.run(self.home, "praise", provider="codex", runner=runner, backend=FakeBackend(),
+                        log=lambda *_: None, plan_runner=codex_login("Logged in using an API key"))
+        self.assertEqual(calls, [])
+
+    def test_codex_turn_failure_fails_the_run(self):
+        runner, _ = self.codex_agent(failed=True)
+        record = run_mod.run(self.home, "praise", provider="codex", runner=runner, backend=FakeBackend(),
+                             log=lambda *_: None, plan_runner=codex_login())
+        self.assertEqual(record["status"], "failed")
 
 
 if __name__ == "__main__":

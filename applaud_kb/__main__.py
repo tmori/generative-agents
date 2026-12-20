@@ -4,7 +4,7 @@
     python3 -m applaud_kb check [--home DIR] [--json]
     python3 -m applaud_kb index [--home DIR] [--stdout] [--allow-repo-home]
     python3 -m applaud_kb view  [--home DIR] [--output FILE]
-    python3 -m applaud_kb run   PURPOSE [--home DIR] [--provider claude-code] [--dry-run]
+    python3 -m applaud_kb run   PURPOSE [--home DIR] [--provider claude-code|codex] [--dry-run]
 
 Only `run` calls an AI (the subscription CLI); everything else is local.
 
@@ -165,7 +165,7 @@ def main(argv=None):
     rn = sub.add_parser("run", help="run one reflection pass with a subscription CLI")
     rn.add_argument("purpose", help="purpose name (purposes/<name>.yaml in the home)")
     rn.add_argument("--home")
-    rn.add_argument("--provider", default="claude-code", choices=["claude-code"])
+    rn.add_argument("--provider", default="claude-code", choices=["claude-code", "codex"])
     rn.add_argument("--max-turns", type=int)
     rn.add_argument("--timeout", type=int, default=run_mod.DEFAULT_TIMEOUT)
     rn.add_argument("--dry-run", action="store_true", help="prepare the run without calling the AI")
